@@ -1,27 +1,31 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
+
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>M3U8 抓取助手</title>
-    <link href="popup.css" rel="stylesheet"/>
+    <link href="popup.css" rel="stylesheet" />
 </head>
+
 <body>
 
     <!-- 头部 -->
     <div class="header">
         <div class="header-left">
-            <img class="logo" src="icon/icon.png"/>
+            <img class="logo" src="icon/icon.png" />
             <span class="title">M3U8 抓取助手</span>
-            <span class="badge">捕获 <span class="num" id="countNum">0</span> 个</span>
-            <span id="currentTime"></span>
+            <span class="hint">🔍 自动拦截 .m3u8 及 M3U8 响应</span>
         </div>
         <button id="go-to-options">选项</button>
     </div>
 
     <!-- 工具栏 -->
     <div class="toolbar">
-        <span class="hint">🔍 自动拦截 .m3u8 及 M3U8 响应</span>
+        <span>
+            <span class="badge">捕获 <span class="num" id="countNum">0</span> 个</span>
+            <span id="currentTime"></span>
+        </span>
         <div class="actions">
             <button class="btn-export" id="exportBtn">📋 导出</button>
             <button class="btn-refresh" id="refreshBtn">⟳ 刷新</button>
@@ -43,4 +47,5 @@
 
     <script src="popup.js"></script>
 </body>
+
 </html>

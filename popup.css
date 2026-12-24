@@ -70,9 +70,17 @@
             gap: 6px;
         }
 
-        .toolbar .hint {
+        .hint {
             font-size: 12px;
             color: #64748b;
+        }
+
+        #currentTime {
+            background-color: #eff4fb;
+            border: 1px solid #4189df;
+            border-radius: 12px;
+            padding: 0px 8px;
+
         }
 
         .toolbar .actions {
