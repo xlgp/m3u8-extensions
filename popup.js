@@ -36,10 +36,19 @@ function createElement(item, index){
       `;
 }
 
-function openPageForUrl(url, playerBaseUrl="https://jiexi.niuniuzy.org/m3u8/?url="){
-        const encodedUrl = encodeURIComponent(url);
-        const playerUrl = `${playerBaseUrl}${encodedUrl}`;
-        chrome.tabs.create({ url: playerUrl });
+function openPageForUrl(url){
+        const playerPage = chrome.runtime.getURL('player/index.html');
+        chrome.tabs.query({}, function(tabs){
+          const existing = tabs.find(tab => (tab.url || '').startsWith(playerPage));
+          if(!existing){
+            chrome.tabs.create({ url: `${playerPage}?url=${encodeURIComponent(url)}` });
+            return;
+          }
+          // 先投递消息再切换标签页，避免 popup 失焦关闭导致消息丢失
+          chrome.runtime.sendMessage({ type: 'PLAY_M3U8', url }, function(){
+            chrome.tabs.update(existing.id, { active: true });
+          });
+        });
 }
 
 // 加载并显示m3u8列表

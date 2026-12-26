@@ -1,0 +1,38 @@
+// 播放策略的唯一配置来源：并发路数、内存上限、hls.js 低内存参数。
+// 后续「按视频横竖屏/尺寸动态生成大小不一的播放区」时，布局模块应通过
+// resolveMaxActivePlayers() 取得配额并调用 MemoryManager#setMaxActivePlayers() 更新，
+// 使同时播放路数随播放区数量、渲染尺寸、视口面积联动，不要在布局里另写死数字。
+
+export const DEFAULT_MAX_ACTIVE_PLAYERS = 2;
+
+export const playerConfig = {
+  maxActivePlayers: DEFAULT_MAX_ACTIVE_PLAYERS,
+  // JS 堆的软阈值，仅作降级参考；视频解码帧与 GPU 内存不在 performance.memory 统计内。
+  memorySoftLimitMB: 400,
+  memoryRecoverMB: 240,
+  memorySampleIntervalMs: 5000
+};
+
+// 动态布局接入点：layout 形如 { screenCount, viewportWidth, viewportHeight, totalRenderArea }。
+// 当前只有两个固定播放区，配额恒为配置值；接入布局计算后在此返回按尺寸换算的结果。
+export function resolveMaxActivePlayers(layout) {
+  return playerConfig.maxActivePlayers;
+}
+
+// 默认值对照：maxBufferLength 30s、maxMaxBufferLength 600s、maxBufferSize 60MB、
+// backBufferLength 90s、frontBufferFlushThreshold Infinity、capLevelToPlayerSize false。
+// 多屏同播时主要内存来自 MSE SourceBuffer 与解码帧缓冲，这里全部收紧。
+export const HLS_LOW_MEMORY_CONFIG = {
+  autoStartLoad: false, // 由 MemoryManager 决定哪几路可以开始拉流
+  maxBufferLength: 10,
+  maxMaxBufferLength: 30,
+  maxBufferSize: 15 * 1000 * 1000,
+  backBufferLength: 10,
+  frontBufferFlushThreshold: 20,
+  capLevelToPlayerSize: true, // 小播放区不拉高分辨率流
+  lowLatencyMode: false,
+  enableWorker: true,
+  // MV3 的 extension_pages CSP 只允许 script-src/worker-src 'self'，
+  // 指向包内同源文件，避免 hls.js 回退到 blob: Worker。
+  workerPath: new URL('../vendor/hls.worker.js', import.meta.url).href
+};

@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>视频多屏播放器</title>
+  <link rel="stylesheet" href="css/index.css">
+</head>
+
+<body class="horizontal">
+  <div class="vd-wapper active" data-state="idle">
+    <video playsinline muted preload="none"></video>
+    <div class="state-hint"></div>
+    <span class="clear" title="卸载该播放区"></span>
+    <button class="mute" type="button">静音</button>
+    <form action="">
+      <input type="text" name="url" placeholder="输入 m3u8 链接" autocomplete="off" />
+      <i class="close" title="清空输入"></i>
+    </form>
+  </div>
+  <div class="vd-wapper" data-state="idle">
+    <video playsinline muted preload="none"></video>
+    <div class="state-hint"></div>
+    <span class="clear" title="卸载该播放区"></span>
+    <button class="mute" type="button">静音</button>
+    <form action="">
+      <input type="text" name="url" placeholder="输入 m3u8 链接" autocomplete="off" />
+      <i class="close" title="清空输入"></i>
+    </form>
+  </div>
+
+  <div class="status-bar">
+    <span id="activeInfo">活跃 0/2</span>
+    <span id="memInfo"></span>
+  </div>
+
+  <script src="vendor/hls.light.min.js"></script>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

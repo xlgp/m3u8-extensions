@@ -1,0 +1,228 @@
+body {
+  margin: 0px;
+}
+
+body {
+  gap: 6px;
+  display: flex;
+  position: relative;
+  background-color: #1a1a1a;
+}
+
+.horizontal {
+  padding-top: 104px;
+  margin: 4px;
+}
+
+.vertical {
+  padding-top: 0px;
+}
+
+.vd-wapper {
+  width: 50%;
+  aspect-ratio: 16 / 9;
+  outline: 0.5px solid #383838;
+  border-radius: 3px;
+  position: relative;
+  box-shadow: 0px 0px 3px 0px #606060;
+}
+
+.active{
+      box-shadow: 0 0 4px 0 #ffffff;
+}
+
+.vd-wapper[data-state="idle"]::after {
+    content: '视频播放区';
+    align-content: center;
+    flex-wrap: wrap;
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    color: #414141;
+    font-size: 1.5em;
+    display: flex;
+    justify-content: center;
+}
+
+.vertical>.vd-wapper {
+  height: 100vh;
+  aspect-ratio: 9 / 16;
+}
+
+.vd-wapper>video {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  background-color: #000;
+  object-fit: contain;
+}
+
+form {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: 2;
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: calc(100% - 16px);
+  padding: 6px 8px;
+  transition: 0.5s;
+}
+
+/* 空闲、加载中、加载失败：常显 */
+.vd-wapper[data-state="idle"]>form,
+.vd-wapper[data-state="loading"]>form,
+.vd-wapper[data-state="error"]>form {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+/* 加载成功：鼠标移入显示，移出隐藏 */
+.vd-wapper.loaded[data-state="active"]:hover>form,
+.vd-wapper.loaded[data-state="paused"]:hover>form {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+form input {
+  width: calc(100% - 48px);
+  border: none;
+  background-color: #222222cf;
+  border-radius: 3px;
+  padding: 12px;
+  color: white;
+  padding-right: 36px;
+}
+
+form .close {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  right: 16px;
+  top: 14px;
+  cursor: pointer;
+  border-radius: 50%;
+  background-image: url('../img/close.svg');
+  background-repeat: no-repeat;
+  background-size: cover;
+}
+
+.clear {
+  display: none;
+  position: absolute;
+  z-index: 2;
+  width: 40px;
+  height: 40px;
+  background-color: #787878d1;
+  border-radius: 500%;
+  cursor: pointer;
+  bottom: 70px;
+  right: 4%;
+  box-shadow: 0px 0px 9px 2px #838383;
+}
+
+span.clear::after {
+  content: '';
+  color: white;
+  width: 50%;
+  height: 50%;
+  display: block;
+  margin-top: 25%;
+  margin-left: 25%;
+  background-image: url(../img/close.svg);
+  background-repeat: no-repeat;
+  background-size: cover;
+}
+
+.tool-box {
+  position: fixed;
+  right: 4px;
+  bottom: 20px;
+}
+
+.tool-box>span {
+  cursor: pointer;
+  width: 40px;
+  height: 40px;
+  display: flex;
+  color: gray;
+  background-color: black;
+  justify-content: center;
+  align-items: center;
+  border-radius: 50%;
+  position: relative;
+}
+
+#toggleLayout::after {
+  content: '局';
+}
+
+/* 右下角关闭元素：鼠标移入显示，否则隐藏 */
+.vd-wapper.loaded:hover>.clear {
+  display: block;
+}
+
+.state-hint {
+  display: none;
+  position: absolute;
+  z-index: 2;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  max-width: 80%;
+  padding: 6px 12px;
+  border-radius: 3px;
+  background-color: #000000b8;
+  color: #d0d0d0;
+  font-size: 13px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.vd-wapper[data-state="loading"]>.state-hint,
+.vd-wapper[data-state="paused"]>.state-hint,
+.vd-wapper[data-state="error"]>.state-hint {
+  display: block;
+}
+
+.vd-wapper[data-state="error"]>.state-hint {
+  color: #ff8a8a;
+}
+
+.vd-wapper>.mute {
+  display: none;
+  position: absolute;
+  z-index: 2;
+  right: 4%;
+  bottom: 16px;
+  padding: 4px 10px;
+  border: none;
+  border-radius: 3px;
+  background-color: #000000b8;
+  color: #d0d0d0;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.vd-wapper.loaded>.mute {
+  display: block;
+}
+
+.status-bar {
+  position: fixed;
+  left: 8px;
+  bottom: 8px;
+  display: flex;
+  gap: 12px;
+  padding: 4px 10px;
+  border-radius: 3px;
+  background-color: #000000b8;
+  color: #8a8a8a;
+  font-size: 12px;
+  pointer-events: none;
+}
