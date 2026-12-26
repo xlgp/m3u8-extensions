@@ -37,9 +37,12 @@ export const HLS_LOW_MEMORY_CONFIG = {
   workerPath: new URL('../vendor/hls.worker.js', import.meta.url).href
 };
 
+// 默认音量 100%。DPlayer 初始化读 localStorage 音量、忽略 options.volume，
+// 因此由 ScreenController 显式调用 dp.volume(INITIAL_VOLUME, true, true) 设置。
+export const INITIAL_VOLUME = 1;
+
 // DPlayer 全局选项。mutex 必须为 false，否则其默认互斥逻辑会在一路播放时暂停其他屏。
 // autoplay 交给 MemoryManager 控制；danmaku 不启用，避免外部弹幕接口与额外开销。
-// 初始音量在 ScreenController 里通过 dp.volume(0, true, true) 设置，DPlayer 会忽略 options.volume。
 export const DPLAYER_OPTIONS = {
   lang: 'zh-cn',
   screenshot: true,

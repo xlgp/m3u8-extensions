@@ -44,6 +44,13 @@ function assignUrl(url) {
   target.load(url);
 }
 
+// 自动播放被浏览器策略拒绝的播放区，在用户首次交互（仍在用户激活窗口内）后重试播放。
+function resumeAfterGesture() {
+  for (const screen of screens) screen.resumeAfterGesture();
+}
+document.addEventListener('pointerdown', resumeAfterGesture, true);
+document.addEventListener('keydown', resumeAfterGesture, true);
+
 const initialUrl = new URLSearchParams(location.search).get('url');
 if (initialUrl) assignUrl(initialUrl);
 

@@ -1,4 +1,4 @@
-import { HLS_LOW_MEMORY_CONFIG, DPLAYER_OPTIONS } from './config.js';
+import { HLS_LOW_MEMORY_CONFIG, DPLAYER_OPTIONS, INITIAL_VOLUME } from './config.js';
 
 const PLAYABLE_STATES = ['loading', 'active', 'paused'];
 
@@ -28,6 +28,7 @@ export class ScreenController {
     this.retryCount = 0;
     this.loaded = false; // 视频是否真的加载成功，由 DPlayer 的媒体事件驱动
     this._wantedActive = false;
+    this._awaitingGesture = false; // 自动播放被浏览器策略拒绝，等待用户操作后再播放
     this._tearingDown = false;
 
     this._bindEvents();
@@ -112,10 +113,10 @@ export class ScreenController {
       if (anchor.getAttribute('href') === 'javascript:void(0);') anchor.removeAttribute('href');
     });
 
-    // DPlayer 初始化用的是 localStorage 中的音量而非 options.volume，
-    // 这里显式同步其音量 UI，再静音以满足浏览器自动播放策略。
-    dp.volume(0, true, true);
-    this.video.muted = true;
+    // 音量固定 100% 且取消静音；不靠静音绕过自动播放策略，
+    // 被策略拒绝时改为等待用户操作后再播放。
+    dp.volume(INITIAL_VOLUME, true, true);
+    this.video.muted = false;
     this._bindVideoEvents();
     if (this.hls) this._bindHlsEvents();
 
@@ -142,6 +143,11 @@ export class ScreenController {
     this.video.addEventListener('volumechange', () => {
       if (this.video.volume === 0 && !this.video.muted) this.video.muted = true;
       else if (this.video.volume > 0 && this.video.muted) this.video.muted = false;
+    });
+
+    // 用户手动点播放（DPlayer 按钮或手势恢复）成功后，清除等待标记。
+    this.video.addEventListener('play', () => {
+      this._awaitingGesture = false;
     });
 
     this.video.addEventListener('error', () => {
@@ -179,24 +185,40 @@ export class ScreenController {
     // 同时避免用户通过 DPlayer 控制器手动暂停后被重复调度强行恢复播放。
     if (!wasActive) {
       if (this.hls) this.hls.startLoad();
-      if (this.video.paused) this._tryPlay();
+      if (this.video.paused && !this._awaitingGesture) this._tryPlay();
     }
 
+    // 等待用户手势期间不改写提示文案，保留「点击页面开始播放」。
+    if (this._awaitingGesture) return;
     if (this.state === 'loading') this.setState('loading', '加载中…');
     else this.setState('active');
   }
 
   _tryPlay() {
-    const pending = this.video.play();
+    if (!this.video) return;
+    this._awaitingGesture = false;
+    let pending;
+    try {
+      pending = this.video.play();
+    } catch (_) {
+      pending = null;
+    }
     if (pending && pending.catch) {
       pending.catch((error) => {
-        // 自动播放策略拦截时静音重试，避免每屏都要手动点一次。
-        if (error && error.name === 'NotAllowedError' && !this.video.muted) {
-          this.video.muted = true;
-          this.video.play().catch(() => {});
+        // 不符合浏览器自动播放策略时，不静音降级，标记等待用户操作后再播放。
+        if (error && error.name === 'NotAllowedError' && this._wantedActive) {
+          this._awaitingGesture = true;
+          this.setState('paused', '点击页面开始播放');
         }
       });
     }
+  }
+
+  // 由全局用户手势监听调用：仅当确实因自动播放策略被拦截时才重试。
+  resumeAfterGesture() {
+    if (!this._awaitingGesture || !this._wantedActive || !this.video) return;
+    this._awaitingGesture = false;
+    this._tryPlay();
   }
 
   // 停止加载但保留 MSE 缓冲与最后一帧，恢复时无需重新初始化解码器。
@@ -204,6 +226,7 @@ export class ScreenController {
     if (!this.isPlayable()) return;
     const wasActive = this._wantedActive;
     this._wantedActive = false;
+    this._awaitingGesture = false;
     if (this.video) this.video.pause();
     if (this.hls && wasActive) this.hls.stopLoad();
     this.setState('paused', reason);
@@ -231,6 +254,7 @@ export class ScreenController {
     this.retryCount = 0;
     this.loaded = false;
     this._wantedActive = false;
+    this._awaitingGesture = false;
     this.wrapper.classList.remove('loaded');
     this._syncForm();
     if (clearInput) this.input.value = '';
