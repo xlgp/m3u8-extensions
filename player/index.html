@@ -1,40 +1,29 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
 
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>视频多屏播放器</title>
+  <link rel="stylesheet" href="vendor/gridstack.min.css">
   <link rel="stylesheet" href="css/index.css">
 </head>
 
-<body class="horizontal">
-  <div class="vd-wapper active" data-state="idle" data-form="show">
-    <div class="dplayer-mount"></div>
-    <div class="state-hint"></div>
-    <span class="clear" title="卸载该播放区"></span>
-    <form action="">
-      <input type="text" name="url" placeholder="输入 m3u8 链接" autocomplete="off" />
-      <i class="close" title="清空输入"></i>
-    </form>
-  </div>
-  <div class="vd-wapper" data-state="idle" data-form="show">
-    <div class="dplayer-mount"></div>
-    <div class="state-hint"></div>
-    <span class="clear" title="卸载该播放区"></span>
-    <form action="">
-      <input type="text" name="url" placeholder="输入 m3u8 链接" autocomplete="off" />
-      <i class="close" title="清空输入"></i>
-    </form>
+<body>
+  <div class="toolbar">
+    <button class="add-btn" type="button" data-orientation="landscape">＋ 横屏</button>
+    <button class="add-btn" type="button" data-orientation="portrait">＋ 竖屏</button>
+    <span class="status-bar">
+      <span id="activeInfo">活跃 0/2</span>
+      <span id="memInfo"></span>
+    </span>
   </div>
 
-  <div class="status-bar">
-    <span id="activeInfo">活跃 0/2</span>
-    <span id="memInfo"></span>
-  </div>
+  <div class="grid-stack" id="grid"></div>
 
   <script src="vendor/hls.light.min.js"></script>
   <script src="vendor/DPlayer.min.js"></script>
+  <script src="vendor/gridstack-all.js"></script>
   <script type="module" src="js/main.js"></script>
 </body>
 </html>

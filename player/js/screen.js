@@ -1,22 +1,27 @@
 import { HLS_LOW_MEMORY_CONFIG, DPLAYER_OPTIONS, INITIAL_VOLUME } from './config.js';
 
 const PLAYABLE_STATES = ['loading', 'active', 'paused'];
+const UI_AUTO_HIDE_MS = 3000; // 鼠标静止 3 秒后隐藏操作条与已加载视频的 form
 
 // 单个播放区：持有一个 DPlayer 实例（完整控制器 UI）以及它内部创建的 Hls 实例。
 // Hls 由 DPlayer 用 pluginOptions.hls 创建，可通过 player.plugins.hls 取回继续做内存调度。
 // 布局变化不需要改动这里，只要 DOM 上仍是 .vd-wapper > .dplayer-mount 结构即可。
 export class ScreenController {
-  constructor(wrapper, { onActivity, onStateChange } = {}) {
+  constructor(wrapper, { onActivity, onStateChange, onOrientationDetected, onToggleOrientation, onRemove } = {}) {
     this.wrapper = wrapper;
     this.mount = wrapper.querySelector('.dplayer-mount');
     this.form = wrapper.querySelector('form');
     this.input = wrapper.querySelector('input[name="url"]');
     this.clearInputBtn = wrapper.querySelector('.close');
     this.clearBtn = wrapper.querySelector('.clear');
+    this.orientationBtn = wrapper.querySelector('.orientation-btn');
     this.hint = wrapper.querySelector('.state-hint');
 
     this.onActivity = onActivity || (() => {});
     this.onStateChange = onStateChange || (() => {});
+    this.onOrientationDetected = onOrientationDetected || (() => {});
+    this.onToggleOrientation = onToggleOrientation || (() => {});
+    this.onRemove = onRemove || (() => {});
 
     this.player = null; // DPlayer 实例
     this.video = null;  // DPlayer 创建的 <video>
@@ -29,14 +34,21 @@ export class ScreenController {
     this.loaded = false; // 视频是否真的加载成功，由 DPlayer 的媒体事件驱动
     this._wantedActive = false;
     this._awaitingGesture = false; // 自动播放被浏览器策略拒绝，等待用户操作后再播放
+    this._userPaused = false; // 用户通过 DPlayer 控件手动暂停，切回页面时不自动恢复
     this._tearingDown = false;
+    this._orientationReported = false; // 每条流只自动判定一次横竖屏，避免覆盖用户手动切换
+    this._uiHideTimer = null; // 鼠标静止后隐藏操作条与已加载 form 的计时器
 
+    this.wrapper.dataset.ui = 'hide';
     this._bindEvents();
     this.setState('idle');
     this._syncForm();
   }
 
   _bindEvents() {
+    // 鼠标在本播放区内移动时显示操作条与已加载视频的 form，静止数秒或移出时立即隐藏。
+    this.wrapper.addEventListener('pointermove', () => this._revealUi());
+    this.wrapper.addEventListener('pointerleave', () => this._hideUi());
     this.wrapper.addEventListener('pointerdown', () => this.onActivity(this));
 
     this.form.addEventListener('submit', (event) => {
@@ -49,7 +61,10 @@ export class ScreenController {
       this.input.focus();
     });
 
-    this.clearBtn.addEventListener('click', () => this.destroy());
+    this.clearBtn.addEventListener('click', () => this.onRemove(this));
+    if (this.orientationBtn) {
+      this.orientationBtn.addEventListener('click', () => this.onToggleOrientation(this));
+    }
   }
 
   setState(state, message = '') {
@@ -62,10 +77,36 @@ export class ScreenController {
     return this.url !== '' && PLAYABLE_STATES.includes(this.state);
   }
 
-  // form 只在「没有加载视频」或「加载失败」时显示；以独立开关控制，
-  // 不依赖 data-state 的时序，也不跟随 hover。
+  // 鼠标活动显示操作条（以及加载成功时的 form）；持续静止则计时隐藏。
+  _revealUi() {
+    this.wrapper.dataset.ui = 'show';
+    if (this._uiHideTimer) clearTimeout(this._uiHideTimer);
+    this._uiHideTimer = setTimeout(() => {
+      this.wrapper.dataset.ui = 'hide';
+      this._uiHideTimer = null;
+    }, UI_AUTO_HIDE_MS);
+  }
+
+  // 鼠标移出播放区时立即隐藏，过渡动画时长与显示时一致（均为 0.3s）。
+  _hideUi() {
+    if (this._uiHideTimer) {
+      clearTimeout(this._uiHideTimer);
+      this._uiHideTimer = null;
+    }
+    this.wrapper.dataset.ui = 'hide';
+  }
+
+  // form 只在「没有加载视频」或「加载失败」时始终显示；
+  // 加载成功后由 data-ui 控制，与操作条显示/隐藏逻辑一致。
   _syncForm() {
     this.wrapper.dataset.form = this.loaded ? 'hide' : 'show';
+  }
+
+  // 依据视频真实宽高判定横竖屏；每条流只上报一次，避免覆盖用户手动切换。
+  _reportOrientation(width, height) {
+    if (this._orientationReported || !width || !height) return;
+    this._orientationReported = true;
+    this.onOrientationDetected(this, width >= height ? 'landscape' : 'portrait');
   }
 
   // DPlayer 的媒体事件才是加载成功的可靠信号（MANIFEST_PARSED 只代表清单就绪）。
@@ -100,7 +141,7 @@ export class ScreenController {
       contextmenu: [
         { text: '复制链接', click: () => navigator.clipboard && navigator.clipboard.writeText(url) },
         { text: '重新加载', click: () => this.load(url) },
-        { text: '卸载播放区', click: () => this.destroy() }
+        { text: '删除播放区', click: () => this.onRemove(this) }
       ],
       video: { url, type: 'hls' }
     });
@@ -132,7 +173,13 @@ export class ScreenController {
     for (const name of ['loadedmetadata', 'canplay', 'playing']) {
       dp.on(name, () => this._markLoaded());
     }
-    if (this.video.readyState >= 1) this._markLoaded();
+    dp.on('loadedmetadata', () => {
+      this._reportOrientation(this.video.videoWidth, this.video.videoHeight);
+    });
+    if (this.video.readyState >= 1) {
+      this._markLoaded();
+      this._reportOrientation(this.video.videoWidth, this.video.videoHeight);
+    }
 
     this.onActivity(this);
     return true;
@@ -145,9 +192,17 @@ export class ScreenController {
       else if (this.video.volume > 0 && this.video.muted) this.video.muted = false;
     });
 
-    // 用户手动点播放（DPlayer 按钮或手势恢复）成功后，清除等待标记。
+    // 用户手动点播放（DPlayer 按钮或手势恢复）成功后，清除等待标记与手动暂停标记。
     this.video.addEventListener('play', () => {
       this._awaitingGesture = false;
+      this._userPaused = false;
+      if (this._wantedActive && this.state === 'paused') this.setState('active');
+    });
+
+    // 用户通过 DPlayer 控件手动暂停时，_wantedActive 仍为 true（调度器主动暂停前会先置 false），
+    // 据此记住用户意图，切回页面重新调度时不自动恢复播放。
+    this.video.addEventListener('pause', () => {
+      if (!this._tearingDown && this._wantedActive) this._userPaused = true;
     });
 
     this.video.addEventListener('error', () => {
@@ -160,9 +215,12 @@ export class ScreenController {
     const hls = this.hls;
 
     hls.on(Hls.Events.ERROR, (_event, data) => this._onHlsError(data));
-    hls.on(Hls.Events.MANIFEST_PARSED, () => {
+    hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
       if (this._wantedActive && this.state === 'loading') this.setState('active');
       this._syncLiveState();
+      // 清单里的分辨率比 loadedmetadata 更早到达，可提前判定横竖屏。
+      const level = data && data.levels && data.levels[0];
+      if (level) this._reportOrientation(level.width, level.height);
     });
   }
 
@@ -185,7 +243,8 @@ export class ScreenController {
     // 同时避免用户通过 DPlayer 控制器手动暂停后被重复调度强行恢复播放。
     if (!wasActive) {
       if (this.hls) this.hls.startLoad();
-      if (this.video.paused && !this._awaitingGesture) this._tryPlay();
+      // 用户手动暂停的播放区，切回页面 / 重新调度时保持暂停，不自动播放。
+      if (this.video.paused && !this._awaitingGesture && !this._userPaused) this._tryPlay();
     }
 
     // 等待用户手势期间不改写提示文案，保留「点击页面开始播放」。
@@ -242,6 +301,7 @@ export class ScreenController {
 
   _teardown({ clearInput = true } = {}) {
     this._tearingDown = true;
+    this._hideUi();
     if (this.player) {
       this.player.destroy();
       this.player = null;
@@ -253,8 +313,10 @@ export class ScreenController {
     this.url = '';
     this.retryCount = 0;
     this.loaded = false;
+    this._orientationReported = false;
     this._wantedActive = false;
     this._awaitingGesture = false;
+    this._userPaused = false;
     this.wrapper.classList.remove('loaded');
     this._syncForm();
     if (clearInput) this.input.value = '';

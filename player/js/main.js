@@ -1,4 +1,5 @@
 import { playerConfig, resolveMaxActivePlayers } from './config.js';
+import { LayoutManager, ORIENTATION } from './layout.js';
 import { ScreenController } from './screen.js';
 import { MemoryManager } from './memory.js';
 
@@ -13,43 +14,85 @@ const manager = new MemoryManager({
   }
 });
 
-const screens = [...document.querySelectorAll('.vd-wapper')].map((wrapper) => {
-  const screen = new ScreenController(wrapper, {
-    onActivity: (item) => manager.touch(item),
-    onStateChange: () => manager.enforce()
-  });
-  manager.register(screen);
-  return screen;
+// wrapper -> ScreenController 的映射，便于按 DOM 反查控制器
+const screens = new Map();
+
+let layout = null;
+
+function syncLayoutBudget(info) {
+  // 构造期间 gridstack 可能派发 change 事件，此时 layout 尚未就绪。
+  if (!layout) return;
+  manager.setMaxActivePlayers(resolveMaxActivePlayers(info || layout.getLayoutInfo()));
+}
+
+layout = new LayoutManager(document.getElementById('grid'), {
+  onLayoutChange: syncLayoutBudget
 });
 
-// 动态布局接入点：布局模块生成/调整播放区后调用 syncLayoutBudget()，
-// 活跃路数由播放区数量与各区渲染尺寸统一换算。
-function syncLayoutBudget() {
-  manager.setMaxActivePlayers(resolveMaxActivePlayers({
-    screenCount: screens.length,
-    viewportWidth: window.innerWidth,
-    viewportHeight: window.innerHeight
-  }));
+function findAreaByWrapper(wrapper) {
+  return layout.areas.find((area) => area.wrapper === wrapper);
 }
-window.addEventListener('resize', syncLayoutBudget);
-syncLayoutBudget();
 
-// 新链接优先占用空闲播放区，没有空闲时回收最久未活跃的一路。
+// 创建一个新的播放区并绑定控制器
+function createScreen(orientation = ORIENTATION.LANDSCAPE) {
+  const area = layout.addArea(orientation);
+  const screen = new ScreenController(area.wrapper, {
+    onActivity: (item) => manager.touch(item),
+    onStateChange: () => manager.enforce(),
+    onOrientationDetected: (item, detected) => {
+      const target = findAreaByWrapper(item.wrapper);
+      if (target) layout.setOrientation(target.itemEl, detected);
+    },
+    onToggleOrientation: (item) => {
+      const target = findAreaByWrapper(item.wrapper);
+      if (target) layout.toggleOrientation(target.itemEl);
+    },
+    onRemove: (item) => removeScreen(item)
+  });
+  manager.register(screen);
+  screens.set(area.wrapper, screen);
+  return screen;
+}
+
+function removeScreen(screen) {
+  const area = findAreaByWrapper(screen.wrapper);
+  if (!area) return;
+  screen.destroy();
+  manager.unregister(screen);
+  screens.delete(screen.wrapper);
+  layout.removeArea(area.itemEl);
+  syncLayoutBudget();
+}
+
+// 顶部工具栏：新增横屏/竖屏播放区
+document.querySelectorAll('.add-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const orientation = btn.dataset.orientation || ORIENTATION.LANDSCAPE;
+    const screen = createScreen(orientation);
+    screen.input.focus();
+  });
+});
+
+// 新链接优先使用空闲播放区；没有空闲时按视频数量动态新增一个播放区。
+// 新增时先按默认横屏占位，视频元数据到达后自动切换为横屏或竖屏。
 function assignUrl(url) {
-  const target = screens.find((screen) => screen.state === 'idle')
-    || screens.find((screen) => screen.state === 'error')
-    || [...screens].sort((a, b) => a.lastActiveAt - b.lastActiveAt)[0];
-  if (!target) return;
+  let target = [...screens.values()].find((screen) => screen.state === 'idle');
+  if (!target) {
+    target = createScreen(ORIENTATION.LANDSCAPE);
+  }
   manager.touch(target);
   target.load(url);
 }
 
-// 自动播放被浏览器策略拒绝的播放区，在用户首次交互（仍在用户激活窗口内）后重试播放。
+// 自动播放被浏览器策略拒绝的播放区，在用户首次交互后重试播放。
 function resumeAfterGesture() {
-  for (const screen of screens) screen.resumeAfterGesture();
+  for (const screen of screens.values()) screen.resumeAfterGesture();
 }
 document.addEventListener('pointerdown', resumeAfterGesture, true);
 document.addEventListener('keydown', resumeAfterGesture, true);
+
+// 页面默认一个横屏播放区
+createScreen(ORIENTATION.LANDSCAPE);
 
 const initialUrl = new URLSearchParams(location.search).get('url');
 if (initialUrl) assignUrl(initialUrl);

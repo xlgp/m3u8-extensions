@@ -3,7 +3,7 @@
 // resolveMaxActivePlayers() 取得配额并调用 MemoryManager#setMaxActivePlayers() 更新，
 // 使同时播放路数随播放区数量、渲染尺寸、视口面积联动，不要在布局里另写死数字。
 
-export const DEFAULT_MAX_ACTIVE_PLAYERS = 2;
+export const DEFAULT_MAX_ACTIVE_PLAYERS = 4;
 
 export const playerConfig = {
   maxActivePlayers: DEFAULT_MAX_ACTIVE_PLAYERS,
@@ -14,9 +14,11 @@ export const playerConfig = {
 };
 
 // 动态布局接入点：layout 形如 { screenCount, viewportWidth, viewportHeight, totalRenderArea }。
-// 当前只有两个固定播放区，配额恒为配置值；接入布局计算后在此返回按尺寸换算的结果。
+// 配额以 maxActivePlayers（默认 2）为上限，且不超过实际播放区数量；
+// 后续如需按视口面积/渲染尺寸进一步放大或收紧，只需在此函数内调整。
 export function resolveMaxActivePlayers(layout) {
-  return playerConfig.maxActivePlayers;
+  const count = layout && layout.screenCount ? layout.screenCount : 1;
+  return Math.max(1, Math.min(playerConfig.maxActivePlayers, count));
 }
 
 // 默认值对照：maxBufferLength 30s、maxMaxBufferLength 600s、maxBufferSize 60MB、

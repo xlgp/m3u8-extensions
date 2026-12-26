@@ -1,56 +1,80 @@
-body {
-  margin: 0px;
-}
-
-body {
-  gap: 6px;
-  display: flex;
-  position: relative;
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
   background-color: #1a1a1a;
 }
 
-.horizontal {
-  padding-top: 104px;
-  margin: 4px;
+.toolbar {
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  box-sizing: border-box;
+  background-color: #141414;
+  border-bottom: 1px solid #2c2c2c;
 }
 
-.vertical {
-  padding-top: 0px;
+.add-btn {
+  padding: 5px 12px;
+  border: 1px solid #3a3a3a;
+  border-radius: 3px;
+  background-color: #262626;
+  color: #d8d8d8;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.add-btn:hover {
+  background-color: #333;
+}
+
+.status-bar {
+  margin-left: auto;
+  display: flex;
+  gap: 12px;
+  color: #8a8a8a;
+  font-size: 12px;
+  pointer-events: none;
+}
+
+/* gridstack 容器高度由 JS 按视口计算，满屏不滚动 */
+.grid-stack {
+  width: 100%;
+  background-color: #1a1a1a;
+}
+
+.grid-stack-item-content {
+  overflow: hidden !important;
+  background-color: #000;
 }
 
 .vd-wapper {
-  width: 50%;
-  aspect-ratio: 16 / 9;
+  width: 100%;
+  height: 100%;
+  position: relative;
+  box-sizing: border-box;
   outline: 0.5px solid #383838;
   border-radius: 3px;
-  position: relative;
-  box-shadow: 0px 0px 3px 0px #606060;
 }
 
-.active{
-      box-shadow: 0 0 4px 0 #ffffff;
-}
-
+/* 占位内容置底，不拦截鼠标事件 */
 .vd-wapper[data-state="idle"]::after {
-    content: '视频播放区';
-    align-content: center;
-    flex-wrap: wrap;
-    position: absolute;
-    inset: 0;
-    z-index: 0;
-    pointer-events: none;
-    color: #414141;
-    font-size: 1.5em;
-    display: flex;
-    justify-content: center;
+  content: '视频播放区';
+  align-content: center;
+  flex-wrap: wrap;
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  color: #414141;
+  font-size: 1.5em;
+  display: flex;
+  justify-content: center;
 }
 
-.vertical>.vd-wapper {
-  height: 100vh;
-  aspect-ratio: 9 / 16;
-}
-
-/* DPlayer 挂载层：z-index:0 形成独立层叠上下文，控制器不会盖住表单与关闭按钮 */
+/* DPlayer 挂载层：独立层叠上下文，控制器不会盖住表单与操作按钮 */
 .vd-wapper>.dplayer-mount {
   position: absolute;
   inset: 0;
@@ -76,24 +100,35 @@ form {
   left: 0;
   width: calc(100% - 16px);
   padding: 6px 8px;
-  transition: 0.5s;
+  transform: translateY(-8px);
+  transition: opacity 0.3s ease, transform 0.3s ease, visibility 0.3s;
 }
 
-/* 只有在没有加载视频或加载失败时才显示；视频加载成功后即使 hover 也隐藏 */
+/* 没有加载视频或加载失败：始终显示 */
 .vd-wapper[data-form="show"]>form {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
+  transform: translateY(0);
+}
+
+/* 加载成功：与操作条一致，鼠标活动显示，静止数秒后隐藏 */
+.vd-wapper[data-form="hide"][data-ui="show"]>form {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translateY(0);
 }
 
 form input {
-  width: calc(100% - 48px);
+  width: 100%;
   border: none;
   background-color: #222222cf;
   border-radius: 3px;
   padding: 12px;
   color: white;
-  padding-right: 36px;
+  padding-right: 40px;
+  box-sizing: border-box;
 }
 
 form .close {
@@ -109,60 +144,69 @@ form .close {
   background-size: cover;
 }
 
-.clear {
-  display: none;
+/* 右下角操作条：拖拽手柄 + 横竖屏切换 + 删除，鼠标活动显示，静止数秒后隐藏 */
+.area-toolbar {
+  display: flex;
   position: absolute;
-  z-index: 2;
-  width: 40px;
-  height: 40px;
-  background-color: #787878d1;
-  border-radius: 500%;
-  cursor: pointer;
-  bottom: 70px;
+  z-index: 3;
   right: 4%;
-  box-shadow: 0px 0px 9px 2px #838383;
+  bottom: 70px;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: 4px;
+  background-color: #00000099;
+  cursor: move;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(8px);
+  transition: opacity 0.3s ease, transform 0.3s ease, visibility 0.3s;
+  flex-direction: column;
 }
 
-span.clear::after {
+.vd-wapper[data-ui="show"]>.area-toolbar {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translateY(0);
+}
+
+.orientation-btn {
+  padding: 6px 16px;
+  border: none;
+  border-radius: 3px;
+  background-color: #262626cc;
+  color: #d0d0d0;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+
+.clear {
+  padding: 0;
+  border: none;
+  width: 40px;
+  height: 40px;
+  display: flex;
+  background-color: #252525d1;
+  border-radius: 50%;
+  cursor: pointer;
+  box-shadow: 0px 0px 9px 2px #3b3b3b;
+  justify-content: center;
+  align-items: center;
+}
+
+.clear::after {
   content: '';
   color: white;
   width: 50%;
   height: 50%;
-  display: block;
-  margin-top: 25%;
-  margin-left: 25%;
   background-image: url(../img/close.svg);
   background-repeat: no-repeat;
   background-size: cover;
 }
 
-.tool-box {
-  position: fixed;
-  right: 4px;
-  bottom: 20px;
-}
-
-.tool-box>span {
-  cursor: pointer;
-  width: 40px;
-  height: 40px;
-  display: flex;
-  color: gray;
-  background-color: black;
-  justify-content: center;
-  align-items: center;
-  border-radius: 50%;
-  position: relative;
-}
-
-#toggleLayout::after {
-  content: '局';
-}
-
-/* 右下角关闭元素：鼠标移入显示，否则隐藏 */
-.vd-wapper.loaded:hover>.clear {
-  display: block;
-}
 
 .state-hint {
   display: none;
@@ -189,18 +233,4 @@ span.clear::after {
 
 .vd-wapper[data-state="error"]>.state-hint {
   color: #ff8a8a;
-}
-
-.status-bar {
-  position: fixed;
-  left: 8px;
-  bottom: 8px;
-  display: flex;
-  gap: 12px;
-  padding: 4px 10px;
-  border-radius: 3px;
-  background-color: #000000b8;
-  color: #8a8a8a;
-  font-size: 12px;
-  pointer-events: none;
 }
