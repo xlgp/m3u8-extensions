@@ -1,35 +1,38 @@
-import { HLS_LOW_MEMORY_CONFIG } from './config.js';
+import { HLS_LOW_MEMORY_CONFIG, DPLAYER_OPTIONS } from './config.js';
 
 const PLAYABLE_STATES = ['loading', 'active', 'paused'];
 
-// 单个播放区：持有 <video> 与一个 Hls 实例的完整生命周期。
-// 布局变化不需要改动这里，只要 DOM 上仍是 .vd-wapper 结构即可。
+// 单个播放区：持有一个 DPlayer 实例（完整控制器 UI）以及它内部创建的 Hls 实例。
+// Hls 由 DPlayer 用 pluginOptions.hls 创建，可通过 player.plugins.hls 取回继续做内存调度。
+// 布局变化不需要改动这里，只要 DOM 上仍是 .vd-wapper > .dplayer-mount 结构即可。
 export class ScreenController {
   constructor(wrapper, { onActivity, onStateChange } = {}) {
     this.wrapper = wrapper;
-    this.video = wrapper.querySelector('video');
+    this.mount = wrapper.querySelector('.dplayer-mount');
     this.form = wrapper.querySelector('form');
     this.input = wrapper.querySelector('input[name="url"]');
     this.clearInputBtn = wrapper.querySelector('.close');
     this.clearBtn = wrapper.querySelector('.clear');
-    this.muteBtn = wrapper.querySelector('.mute');
     this.hint = wrapper.querySelector('.state-hint');
 
     this.onActivity = onActivity || (() => {});
     this.onStateChange = onStateChange || (() => {});
 
-    this.hls = null;
+    this.player = null; // DPlayer 实例
+    this.video = null;  // DPlayer 创建的 <video>
+    this.hls = null;    // DPlayer 插件创建的 Hls 实例
     this.url = '';
     this.state = 'idle';
     this.visible = true;
     this.lastActiveAt = 0;
     this.retryCount = 0;
+    this.loaded = false; // 视频是否真的加载成功，由 DPlayer 的媒体事件驱动
     this._wantedActive = false;
+    this._tearingDown = false;
 
-    this.video.playsInline = true;
     this._bindEvents();
-    this._syncMute();
     this.setState('idle');
+    this._syncForm();
   }
 
   _bindEvents() {
@@ -46,20 +49,6 @@ export class ScreenController {
     });
 
     this.clearBtn.addEventListener('click', () => this.destroy());
-
-    this.muteBtn.addEventListener('click', () => {
-      this.video.muted = !this.video.muted;
-      this._syncMute();
-    });
-
-    this.video.addEventListener('error', () => {
-      if (!this.hls && this.url) this._fail('视频加载失败');
-    });
-  }
-
-  _syncMute() {
-    this.muteBtn.textContent = this.video.muted ? '已静音' : '有声';
-    this.muteBtn.title = this.video.muted ? '点击取消静音' : '点击静音';
   }
 
   setState(state, message = '') {
@@ -72,10 +61,28 @@ export class ScreenController {
     return this.url !== '' && PLAYABLE_STATES.includes(this.state);
   }
 
+  // form 只在「没有加载视频」或「加载失败」时显示；以独立开关控制，
+  // 不依赖 data-state 的时序，也不跟随 hover。
+  _syncForm() {
+    this.wrapper.dataset.form = this.loaded ? 'hide' : 'show';
+  }
+
+  // DPlayer 的媒体事件才是加载成功的可靠信号（MANIFEST_PARSED 只代表清单就绪）。
+  _markLoaded() {
+    if (this._tearingDown || this.state === 'error') return;
+    this.loaded = true;
+    this._syncForm();
+    if (this.state === 'loading' && this._wantedActive) this.setState('active');
+  }
+
   load(rawUrl) {
     const url = (rawUrl || '').trim();
     if (!/^https?:\/\//i.test(url)) {
       this._fail('请输入有效的 http(s) 链接');
+      return false;
+    }
+    if (!window.DPlayer || !window.Hls || !window.Hls.isSupported()) {
+      this._fail('播放器组件未就绪或当前浏览器不支持 HLS');
       return false;
     }
 
@@ -85,28 +92,81 @@ export class ScreenController {
     this.wrapper.classList.add('loaded');
     this.setState('loading', '等待播放配额…');
 
-    const Hls = window.Hls;
-    if (Hls && Hls.isSupported()) {
-      const hls = new Hls(HLS_LOW_MEMORY_CONFIG);
-      this.hls = hls;
-      hls.on(Hls.Events.MEDIA_ATTACHED, () => hls.loadSource(url));
-      hls.on(Hls.Events.MANIFEST_PARSED, () => {
-        if (this._wantedActive && this.state === 'loading') this.setState('active');
-      });
-      hls.on(Hls.Events.ERROR, (_event, data) => this._onHlsError(data));
-      hls.attachMedia(this.video);
-    } else if (this.video.canPlayType('application/vnd.apple.mpegurl')) {
-      this.video.src = url;
-      this.video.addEventListener('loadedmetadata', () => {
-        if (this._wantedActive && this.state === 'loading') this.setState('active');
-      }, { once: true });
-    } else {
-      this._fail('当前浏览器不支持 HLS 播放');
-      return false;
+    const dp = new window.DPlayer({
+      ...DPLAYER_OPTIONS,
+      container: this.mount,
+      pluginOptions: { hls: HLS_LOW_MEMORY_CONFIG },
+      contextmenu: [
+        { text: '复制链接', click: () => navigator.clipboard && navigator.clipboard.writeText(url) },
+        { text: '重新加载', click: () => this.load(url) },
+        { text: '卸载播放区', click: () => this.destroy() }
+      ],
+      video: { url, type: 'hls' }
+    });
+    this.player = dp;
+    this.video = dp.video;
+    this.hls = dp.plugins.hls || null;
+
+    // 无 link 的菜单项会被 DPlayer 渲染成 javascript: URL，在 MV3 CSP 下只是徒增警告。
+    this.mount.querySelectorAll('.dplayer-menu-item a').forEach((anchor) => {
+      if (anchor.getAttribute('href') === 'javascript:void(0);') anchor.removeAttribute('href');
+    });
+
+    // DPlayer 初始化用的是 localStorage 中的音量而非 options.volume，
+    // 这里显式同步其音量 UI，再静音以满足浏览器自动播放策略。
+    dp.volume(0, true, true);
+    this.video.muted = true;
+    this._bindVideoEvents();
+    if (this.hls) this._bindHlsEvents();
+
+    // 全屏时提升所在层，否则 mount 的 z-index:0 会把全屏播放器压在表单之下。
+    const raise = () => { this.mount.style.zIndex = '100'; };
+    const drop = () => { this.mount.style.zIndex = ''; };
+    dp.on('fullscreen', raise);
+    dp.on('webfullscreen', raise);
+    dp.on('fullscreen_cancel', drop);
+    dp.on('webfullscreen_cancel', drop);
+
+    // 任一媒体事件到达即认为已加载，隐藏 form；播放中的状态以 playing 为准。
+    for (const name of ['loadedmetadata', 'canplay', 'playing']) {
+      dp.on(name, () => this._markLoaded());
     }
+    if (this.video.readyState >= 1) this._markLoaded();
 
     this.onActivity(this);
     return true;
+  }
+
+  _bindVideoEvents() {
+    // DPlayer 的音量控件改的是 volume，这里让 muted 与其同步，避免调高音量后仍无声。
+    this.video.addEventListener('volumechange', () => {
+      if (this.video.volume === 0 && !this.video.muted) this.video.muted = true;
+      else if (this.video.volume > 0 && this.video.muted) this.video.muted = false;
+    });
+
+    this.video.addEventListener('error', () => {
+      if (!this._tearingDown && this.state !== 'error') this._fail('视频加载失败');
+    });
+  }
+
+  _bindHlsEvents() {
+    const Hls = window.Hls;
+    const hls = this.hls;
+
+    hls.on(Hls.Events.ERROR, (_event, data) => this._onHlsError(data));
+    hls.on(Hls.Events.MANIFEST_PARSED, () => {
+      if (this._wantedActive && this.state === 'loading') this.setState('active');
+      this._syncLiveState();
+    });
+  }
+
+  // 直播流隐藏进度条/倍速，显示 LIVE 标记。
+  _syncLiveState() {
+    if (!this.player || !this.hls) return;
+    const levels = this.hls.levels || [];
+    const live = levels.length > 0 && !!(levels[0].details && levels[0].details.live);
+    this.player.options.live = live;
+    this.mount.classList.toggle('dplayer-live', live);
   }
 
   // 由 MemoryManager 调用：允许这一路开始拉流并解码。
@@ -114,23 +174,28 @@ export class ScreenController {
     if (!this.isPlayable()) return;
     const wasActive = this._wantedActive;
     this._wantedActive = true;
-    // startLoad 内部会 abort 在途分片，只在状态跃迁时调用，避免调度震荡导致卡顿。
-    if (this.hls && !wasActive) this.hls.startLoad();
+
+    // 仅在状态跃迁时启动：startLoad 内部会 abort 在途分片；
+    // 同时避免用户通过 DPlayer 控制器手动暂停后被重复调度强行恢复播放。
+    if (!wasActive) {
+      if (this.hls) this.hls.startLoad();
+      if (this.video.paused) this._tryPlay();
+    }
+
     if (this.state === 'loading') this.setState('loading', '加载中…');
     else this.setState('active');
+  }
 
-    if (this.video.paused) {
-      const pending = this.video.play();
-      if (pending && pending.catch) {
-        pending.catch((error) => {
-          // 自动播放策略拦截时静音重试，避免每屏都要手动点一次。
-          if (error && error.name === 'NotAllowedError' && !this.video.muted) {
-            this.video.muted = true;
-            this._syncMute();
-            this.video.play().catch(() => {});
-          }
-        });
-      }
+  _tryPlay() {
+    const pending = this.video.play();
+    if (pending && pending.catch) {
+      pending.catch((error) => {
+        // 自动播放策略拦截时静音重试，避免每屏都要手动点一次。
+        if (error && error.name === 'NotAllowedError' && !this.video.muted) {
+          this.video.muted = true;
+          this.video.play().catch(() => {});
+        }
+      });
     }
   }
 
@@ -139,12 +204,13 @@ export class ScreenController {
     if (!this.isPlayable()) return;
     const wasActive = this._wantedActive;
     this._wantedActive = false;
-    this.video.pause();
+    if (this.video) this.video.pause();
     if (this.hls && wasActive) this.hls.stopLoad();
     this.setState('paused', reason);
   }
 
-  // 彻底卸载：释放 MediaSource、SourceBuffer、Worker 与解码器。
+  // 彻底卸载：DPlayer#destroy 会清空 DOM、解绑全局快捷键/右键监听，
+  // 并通过 destroy 事件销毁其内部 Hls 实例，释放 MediaSource 与解码器。
   destroy() {
     this._teardown();
     this.setState('idle');
@@ -152,18 +218,23 @@ export class ScreenController {
   }
 
   _teardown({ clearInput = true } = {}) {
-    if (this.hls) {
-      this.hls.destroy(); // 同时取消在途的分片/清单请求
-      this.hls = null;
+    this._tearingDown = true;
+    if (this.player) {
+      this.player.destroy();
+      this.player = null;
     }
-    this.video.pause();
-    this.video.removeAttribute('src');
-    this.video.load();
+    this.hls = null;
+    this.video = null;
+    this.mount.className = 'dplayer-mount';
+    this.mount.style.zIndex = '';
     this.url = '';
     this.retryCount = 0;
+    this.loaded = false;
     this._wantedActive = false;
     this.wrapper.classList.remove('loaded');
+    this._syncForm();
     if (clearInput) this.input.value = '';
+    this._tearingDown = false;
   }
 
   _fail(message) {
@@ -173,10 +244,10 @@ export class ScreenController {
   }
 
   _onHlsError(data) {
-    if (!data || !data.fatal) return;
+    if (!data || !data.fatal || !this.hls) return;
     const Hls = window.Hls;
     if (this.retryCount < 3) {
-      if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+      if (data.type === Hls.ErrorTypes.NETWORK_ERROR && this._wantedActive) {
         this.retryCount++;
         this.hls.startLoad();
         return;

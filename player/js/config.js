@@ -36,3 +36,15 @@ export const HLS_LOW_MEMORY_CONFIG = {
   // 指向包内同源文件，避免 hls.js 回退到 blob: Worker。
   workerPath: new URL('../vendor/hls.worker.js', import.meta.url).href
 };
+
+// DPlayer 全局选项。mutex 必须为 false，否则其默认互斥逻辑会在一路播放时暂停其他屏。
+// autoplay 交给 MemoryManager 控制；danmaku 不启用，避免外部弹幕接口与额外开销。
+// 初始音量在 ScreenController 里通过 dp.volume(0, true, true) 设置，DPlayer 会忽略 options.volume。
+export const DPLAYER_OPTIONS = {
+  lang: 'zh-cn',
+  screenshot: true,
+  hotkey: true,
+  preload: 'none',
+  autoplay: false,
+  mutex: false
+};
