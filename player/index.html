@@ -10,16 +10,13 @@
 </head>
 
 <body>
-  <div class="toolbar">
+  <div class="grid-stack" id="grid"></div>
+
+  <div class="floating-actions">
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
     <button class="add-btn" type="button" data-orientation="landscape">＋ 横屏</button>
     <button class="add-btn" type="button" data-orientation="portrait">＋ 竖屏</button>
-    <span class="status-bar">
-      <span id="activeInfo">活跃 0/2</span>
-      <span id="memInfo"></span>
-    </span>
   </div>
-
-  <div class="grid-stack" id="grid"></div>
 
   <script src="vendor/hls.light.min.js"></script>
   <script src="vendor/DPlayer.min.js"></script>

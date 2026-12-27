@@ -1,102 +1,77 @@
-// 满屏多屏栅格布局，基于 gridstack 14。
+// 满屏 √2 栅格布局，基于 gridstack 14。
 // 设计要点：
-// - 固定列数 + 固定行数，cellHeight 随视口实时计算，永远铺满且不出滚动条；
-// - 每个播放区按 16:9（横屏）或 9:16（竖屏）的目标像素比例换算成格栅 w/h；
-// - 增删、横竖屏切换、拖拽、窗口缩放后统一 reflow，保证全部在视口内可见。
+// - 格子的像素宽高比精确为 √2，于是 n×n 格的区块为 √2:1，n×2n 格的区块为 1:√2；
+//   n 为正整数即「边长 ×n」倍数阶梯，面积按 n² 变化。
+// - 列数/行数在初始化时选定（N/M ≈ W/(√2H)），窗口缩放只改格子的像素尺寸，
+//   不触碰任何已有区块的 {x,y,w,h}，大小、横竖方向、倍数均保持不变。
+// - float 模式关闭自动压紧与碰撞推挤；新增区块只在空余区域中挑最大的合法矩形落位。
+// - 自由缩放由 gridstack 的 se 手柄提供，resizestop 后吸附回合法阶梯。
 
-export const GRID_COLUMNS = 24;
-export const GRID_ROWS = 12;
-export const TOOLBAR_HEIGHT = 40;
+export const RATIO = Math.SQRT2;
 export const ORIENTATION = { LANDSCAPE: 'landscape', PORTRAIT: 'portrait' };
 
-// 目标宽高比（像素）：内容 <video> 用 object-fit:contain，容器只需贴近该比例。
-export function targetRatio(orientation) {
-  return orientation === ORIENTATION.PORTRAIT ? 9 / 16 : 16 / 9;
-}
+const MIN_COLUMNS = 24;
+const MAX_COLUMNS = 72;
+const MIN_ROWS = 12;
+const MAX_ROWS = 60;
 
-// 视口内单格尺寸：列宽由容器宽度决定，行高由可用高度决定，不强求正方形，
-// 这样才能把「行数×行高」正好填满视口，避免下方留白或溢出。
-export function computeCellSize(viewportWidth, viewportHeight) {
-  const width = Math.max(1, viewportWidth);
-  const height = Math.max(1, viewportHeight - TOOLBAR_HEIGHT);
+// 选一组整数列数/行数，使 cellWidth/cellHeight 尽量逼近 √2。
+export function chooseGridSize(viewportWidth, viewportHeight) {
+  const w = Math.max(1, viewportWidth);
+  const h = Math.max(1, viewportHeight);
+  let best = null;
+  for (let columns = MIN_COLUMNS; columns <= MAX_COLUMNS; columns++) {
+    const rows = Math.round((RATIO * h * columns) / w);
+    if (rows < MIN_ROWS || rows > MAX_ROWS) continue;
+    const error = Math.abs((w * rows) / (columns * h * RATIO) - 1);
+    if (!best || error < best.error) best = { columns, rows, error };
+  }
+  if (best) return best;
   return {
-    cellWidth: width / GRID_COLUMNS,
-    cellHeight: height / GRID_ROWS,
-    areaWidth: width,
-    areaHeight: height
+    columns: MIN_COLUMNS,
+    rows: Math.min(MAX_ROWS, Math.max(MIN_ROWS, Math.round((RATIO * h * MIN_COLUMNS) / w))),
+    error: 1
   };
 }
 
-// 按目标像素比例把「可用列数×可用行数」分配给一组播放区，返回格栅尺寸数组。
-// 策略：优先按竖屏占高、横屏占宽排布，缩小到刚好放得下所有块（不溢出、不滚动）。
-// 输入 items: [{ orientation }]，返回 [{ w, h }]，w/h 为格栅单位。
-export function computeWeights(items, columns = GRID_COLUMNS, rows = GRID_ROWS) {
-  if (!items.length) return [];
-  const ratios = items.map((item) => targetRatio(item.orientation));
-  // 二分逼近一个「面积系数」：每块面积 = a² * r，宽 = a*r，高 = a。
-  // 超出行/列上限时按同一比例同步缩小 w 与 h，保持横竖屏比例不失真。
-  let lo = 0.05;
-  let hi = columns * rows;
-  let best = null;
-
-  for (let iter = 0; iter < 40; iter++) {
-    const area = (lo + hi) / 2;
-    const sizes = ratios.map((r) => {
-      const a = Math.sqrt(area / r);
-      let w = a * r;
-      let h = a;
-      const scale = Math.min(1, columns / w, rows / h);
-      w *= scale;
-      h *= scale;
-      return {
-        w: Math.max(1, Math.min(columns, Math.round(w))),
-        h: Math.max(1, Math.min(rows, Math.round(h)))
-      };
-    });
-    const usedRows = packRows(sizes, columns);
-    if (usedRows <= rows) {
-      best = sizes;
-      lo = area;
-    } else {
-      hi = area;
-    }
-  }
-  return best || ratios.map(() => ({ w: 1, h: 1 }));
+// 视口内可容纳的最大 √2 格矩形：宽高按比例相互约束，两边最多留白，永不出滚动条。
+export function computeCellSize(viewportWidth, viewportHeight, { columns, rows }) {
+  const w = Math.max(1, viewportWidth);
+  const h = Math.max(1, viewportHeight);
+  const width = Math.min(w, (RATIO * h * columns) / rows);
+  const height = (width * rows) / (RATIO * columns);
+  return {
+    width,
+    height,
+    cellWidth: width / columns,
+    cellHeight: height / rows
+  };
 }
 
-// 按行顺序装箱（First Fit），返回占用行数，用于评估是否会溢出视口。
-export function packRows(sizes, columns) {
-  let usedRows = 0;
-  let rowX = 0;
-  let rowH = 0;
-  for (const { w, h } of sizes) {
-    if (rowX + w > columns) {
-      usedRows += rowH;
-      rowX = 0;
-      rowH = 0;
+// 合法形状阶梯，按面积从大到小；不传方向时两种方向混合排序。
+export function legalShapes(orientation, columns, rows) {
+  const shapes = [];
+  const add = (kind, limit) => {
+    for (let n = limit; n >= 1; n--) {
+      shapes.push(kind === ORIENTATION.PORTRAIT
+        ? { orientation: kind, n, w: n, h: 2 * n }
+        : { orientation: kind, n, w: n, h: n });
     }
-    rowX += w;
-    rowH = Math.max(rowH, h);
+  };
+  if (orientation === ORIENTATION.PORTRAIT) {
+    add(ORIENTATION.PORTRAIT, Math.min(columns, Math.floor(rows / 2)));
+  } else if (orientation === ORIENTATION.LANDSCAPE) {
+    add(ORIENTATION.LANDSCAPE, Math.min(columns, rows));
+  } else {
+    add(ORIENTATION.LANDSCAPE, Math.min(columns, rows));
+    add(ORIENTATION.PORTRAIT, Math.min(columns, Math.floor(rows / 2)));
+    shapes.sort((a, b) => (b.w * b.h - a.w * a.h) || (b.n - a.n));
   }
-  return usedRows + rowH;
+  return shapes;
 }
 
-// 把装箱结果转换成 gridstack 的 {x,y,w,h} 坐标。
-export function assignPositions(sizes, columns = GRID_COLUMNS) {
-  let x = 0;
-  let y = 0;
-  let rowH = 0;
-  return sizes.map(({ w, h }) => {
-    if (x + w > columns) {
-      x = 0;
-      y += rowH;
-      rowH = 0;
-    }
-    const pos = { x, y, w, h };
-    x += w;
-    rowH = Math.max(rowH, h);
-    return pos;
-  });
+function intersects(a, b) {
+  return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 }
 
 // 生成单个播放区的 DOM（与 gridstack item 分离，便于复用）。
@@ -110,7 +85,7 @@ export function createAreaElement(orientation) {
     <div class="dplayer-mount"></div>
     <div class="state-hint"></div>
     <div class="area-toolbar">
-      <button class="orientation-btn" type="button" title="切换横竖屏">横</button>
+      <button class="orientation-btn" type="button" title="切换横竖方向">${orientation === ORIENTATION.PORTRAIT ? '竖' : '横'}</button>
       <button class="clear" type="button" title="删除播放区"></button>
     </div>
     <form action="">
@@ -126,51 +101,128 @@ export class LayoutManager {
   constructor(gridElement, { onLayoutChange } = {}) {
     this.gridElement = gridElement;
     this.onLayoutChange = onLayoutChange || (() => {});
-    this.areas = []; // [{ itemEl, wrapper, orientation }]
+    this.areas = []; // [{ itemEl, wrapper, orientation, n }]
+
+    this.gridSize = chooseGridSize(window.innerWidth, window.innerHeight);
+    this.cellSize = computeCellSize(window.innerWidth, window.innerHeight, this.gridSize);
+    gridElement.style.width = `${this.cellSize.width}px`;
 
     this.grid = window.GridStack.init({
-      column: GRID_COLUMNS,
-      minRow: GRID_ROWS, // 固定铺满 12 行，即使内容不足也不会在底部留白
-      cellHeight: computeCellSize(window.innerWidth, window.innerHeight).cellHeight,
+      column: this.gridSize.columns,
+      minRow: this.gridSize.rows,
+      maxRow: this.gridSize.rows,
+      cellHeight: this.cellSize.cellHeight,
       margin: 0,
-      float: false,
+      float: true, // v14 内部迁移为 mode:'float'，不压紧、不推挤已有区块
       animate: true,
-      disableResize: true, // 比例由横竖屏切换统一控制，避免拖拽出非标准比例
-      draggable: { handle: '.area-toolbar', appendTo: 'body', scroll: true }
+      alwaysShowResizeHandle: true,
+      resizable: { handles: 'se' },
+      // 拖拽外层区块本身，内部输入、DPlayer 控件与操作条不触发拖拽
+      draggable: {
+        handle: '.grid-stack-item-content',
+        appendTo: 'body',
+        scroll: false,
+        cancel: 'input, textarea, button, form, .area-toolbar, .dplayer-controller, .dplayer-menu, .ui-resizable-handle'
+      }
     }, gridElement);
 
-    // 拖拽后整体重排，并通知上层更新内存配额
-    this.grid.on('dragstop change added removed', () => this.onLayoutChange(this.getLayoutInfo()));
+    this.grid.on('change added removed', () => this.onLayoutChange(this.getLayoutInfo()));
+    this.grid.on('resizestop', () => this.snapAll());
 
+    // 容器宽度无论因窗口、DevTools 还是过渡延迟生效，都重新反推行高，保证格比精确为 √2。
+    this._sizeObserver = new ResizeObserver(() => this.syncCellHeight());
+    this._sizeObserver.observe(gridElement);
     this._onResize = () => this.resize();
     window.addEventListener('resize', this._onResize);
     this.resize();
   }
 
   getLayoutInfo() {
-    const { areaWidth, areaHeight } = computeCellSize(window.innerWidth, window.innerHeight);
     return {
       screenCount: this.areas.length,
-      viewportWidth: areaWidth,
-      viewportHeight: areaHeight,
-      totalRenderArea: areaWidth * areaHeight
+      viewportWidth: this.cellSize.width,
+      viewportHeight: this.cellSize.height,
+      totalRenderArea: this.cellSize.width * this.cellSize.height
     };
   }
 
-  addArea(orientation = ORIENTATION.LANDSCAPE) {
-    const wrapper = createAreaElement(orientation);
+  // 已占用矩形，以 gridstack 节点坐标为准，可排除目标自身。
+  occupied(excludeItemEl = null) {
+    return this.areas
+      .filter((area) => area.itemEl !== excludeItemEl && area.itemEl.gridstackNode)
+      .map((area) => {
+        const { x, y, w, h } = area.itemEl.gridstackNode;
+        return { x, y, w, h };
+      });
+  }
+
+  isFree(rect, excludeItemEl) {
+    const { columns, rows } = this.gridSize;
+    if (rect.x < 0 || rect.y < 0 || rect.x + rect.w > columns || rect.y + rect.h > rows) return false;
+    return !this.occupied(excludeItemEl).some((node) => intersects(rect, node));
+  }
+
+  // 贴边/贴块越多，剩余碎片越少；同分按 y、x 稳定排序。
+  placementScore(rect, nodes) {
+    const { columns, rows } = this.gridSize;
+    let contacts = 0;
+    if (rect.x === 0) contacts++;
+    if (rect.y === 0) contacts++;
+    if (rect.x + rect.w === columns) contacts++;
+    if (rect.y + rect.h === rows) contacts++;
+    for (const node of nodes) {
+      const overlapX = node.x < rect.x + rect.w && rect.x < node.x + node.w;
+      const overlapY = node.y < rect.y + rect.h && rect.y < node.y + node.h;
+      if (overlapY && (node.x + node.w === rect.x || rect.x + rect.w === node.x)) contacts++;
+      if (overlapX && (node.y + node.h === rect.y || rect.y + rect.h === node.y)) contacts++;
+    }
+    return contacts * 10000 - (rect.y * columns + rect.x);
+  }
+
+  // 在空余区域中找「尽大」的合法区块；只新增，不改动任何已有区块。
+  findPlacement(orientation) {
+    const { columns, rows } = this.gridSize;
+    const nodes = this.occupied();
+    for (const shape of legalShapes(orientation, columns, rows)) {
+      let best = null;
+      for (let y = 0; y + shape.h <= rows; y++) {
+        for (let x = 0; x + shape.w <= columns; x++) {
+          const rect = { x, y, w: shape.w, h: shape.h };
+          if (nodes.some((node) => intersects(rect, node))) continue;
+          const score = this.placementScore(rect, nodes);
+          if (!best || score > best.score) best = { ...rect, ...shape, score };
+        }
+      }
+      if (best) return best;
+    }
+    return null;
+  }
+
+  isFull() {
+    return this.findPlacement() === null;
+  }
+
+  addArea(orientation) {
+    const placement = this.findPlacement(orientation);
+    if (!placement) return null;
+
+    const wrapper = createAreaElement(placement.orientation);
     const itemEl = document.createElement('div');
     itemEl.className = 'grid-stack-item';
     const content = document.createElement('div');
     content.className = 'grid-stack-item-content';
     content.appendChild(wrapper);
     itemEl.appendChild(content);
+    // 先写好坐标再注册，避免 gridstack 以 (0,0,1,1) 初始落位时挤动已有区块
+    itemEl.setAttribute('gs-x', String(placement.x));
+    itemEl.setAttribute('gs-y', String(placement.y));
+    itemEl.setAttribute('gs-w', String(placement.w));
+    itemEl.setAttribute('gs-h', String(placement.h));
     this.gridElement.appendChild(itemEl);
 
-    const area = { itemEl, wrapper, orientation };
+    const area = { itemEl, wrapper, orientation: placement.orientation, n: placement.n };
     this.areas.push(area);
     this.grid.makeWidget(itemEl);
-    this.reflow();
     this.onLayoutChange(this.getLayoutInfo());
     return area;
   }
@@ -180,47 +232,96 @@ export class LayoutManager {
     if (index < 0) return null;
     const [area] = this.areas.splice(index, 1);
     this.grid.removeWidget(itemEl);
-    this.reflow();
     this.onLayoutChange(this.getLayoutInfo());
     return area;
   }
 
-  setOrientation(itemEl, orientation) {
-    const area = this.areas.find((item) => item.itemEl === itemEl);
-    if (!area || area.orientation === orientation) return false;
-    area.orientation = orientation;
-    area.wrapper.dataset.orientation = orientation;
+  _syncShape(area, shape) {
+    area.orientation = shape.orientation;
+    area.n = shape.n;
+    area.wrapper.dataset.orientation = shape.orientation;
     const btn = area.wrapper.querySelector('.orientation-btn');
-    if (btn) btn.textContent = orientation === ORIENTATION.PORTRAIT ? '竖' : '横';
-    this.reflow();
-    return true;
+    if (btn) btn.textContent = shape.orientation === ORIENTATION.PORTRAIT ? '竖' : '横';
   }
 
+  // 在指定方向的阶梯上从 startN 往下找第一个不越界、不撞邻块的形状。
+  fitShape(area, orientation, startN) {
+    const node = area.itemEl.gridstackNode;
+    if (!node) return null;
+    for (const shape of legalShapes(orientation, this.gridSize.columns, this.gridSize.rows)) {
+      if (shape.n > startN) continue;
+      if (this.isFree({ x: node.x, y: node.y, w: shape.w, h: shape.h }, area.itemEl)) return shape;
+    }
+    return null;
+  }
+
+  // 把自由缩放得到的 w/h 投影到最近的合法阶梯（横 n,n / 竖 n,2n）。
+  nearestShape(w, h) {
+    const { columns, rows } = this.gridSize;
+    const landscape = Math.min(columns, rows);
+    const portrait = Math.min(columns, Math.floor(rows / 2));
+    const lw = Math.max(1, Math.min(landscape, Math.round((w + h) / 2)));
+    const pw = Math.max(1, Math.min(portrait, Math.round((w + 2 * h) / 5)));
+    const dl = (w - lw) ** 2 + (h - lw) ** 2;
+    const dp = (w - pw) ** 2 + (h - 2 * pw) ** 2;
+    return dl <= dp
+      ? { orientation: ORIENTATION.LANDSCAPE, n: lw }
+      : { orientation: ORIENTATION.PORTRAIT, n: pw };
+  }
+
+  // resizestop 后吸附：优先最近档，放不下就缩档或换方向，最后回滚到本块原档。
+  snapAll() {
+    for (const area of this.areas) {
+      const node = area.itemEl.gridstackNode;
+      if (!node) continue;
+      const near = this.nearestShape(node.w, node.h);
+      const other = near.orientation === ORIENTATION.LANDSCAPE ? ORIENTATION.PORTRAIT : ORIENTATION.LANDSCAPE;
+      const shape = this.fitShape(area, near.orientation, near.n)
+        || this.fitShape(area, other, near.n)
+        || this.fitShape(area, area.orientation, area.n);
+      if (!shape) continue;
+      if (shape.w !== node.w || shape.h !== node.h) {
+        this.grid.update(area.itemEl, { w: shape.w, h: shape.h });
+      }
+      this._syncShape(area, shape);
+    }
+    this.onLayoutChange(this.getLayoutInfo());
+  }
+
+  // 手动切换横竖方向：同倍数换形状，放不下就降档，绝不推挤其他区块。
   toggleOrientation(itemEl) {
     const area = this.areas.find((item) => item.itemEl === itemEl);
-    if (!area) return null;
+    if (!area) return false;
     const next = area.orientation === ORIENTATION.PORTRAIT
       ? ORIENTATION.LANDSCAPE
       : ORIENTATION.PORTRAIT;
-    this.setOrientation(itemEl, next);
-    return next;
+    const shape = this.fitShape(area, next, area.n);
+    if (!shape) return false;
+    this.grid.update(itemEl, { w: shape.w, h: shape.h });
+    this._syncShape(area, shape);
+    this.onLayoutChange(this.getLayoutInfo());
+    return true;
   }
 
-  // 按当前播放区比例重新计算格栅尺寸与位置，确保满屏且不溢出。
-  reflow() {
-    if (!this.areas.length) return;
-    const sizes = computeWeights(this.areas);
-    const positions = assignPositions(sizes);
-    this.grid.batchUpdate(true);
-    this.areas.forEach((area, index) => {
-      this.grid.update(area.itemEl, positions[index]);
-    });
-    this.grid.batchUpdate(false);
-  }
-
-  resize() {
-    const { cellHeight } = computeCellSize(window.innerWidth, window.innerHeight);
+  // 行高由容器实际渲染宽度反推，避免 clientWidth 取整破坏 √2 格比。
+  syncCellHeight() {
+    const width = this.gridElement.clientWidth;
+    if (!width) return;
+    const cellHeight = width / (this.gridSize.columns * RATIO);
+    this.cellSize = {
+      width,
+      height: cellHeight * this.gridSize.rows,
+      cellWidth: cellHeight * RATIO,
+      cellHeight
+    };
     this.grid.cellHeight(cellHeight);
-    this.reflow();
+  }
+
+  // 窗口缩放只改变格子像素尺寸，所有区块的格坐标、倍数与方向保持不变。
+  resize() {
+    const size = computeCellSize(window.innerWidth, window.innerHeight, this.gridSize);
+    this.gridElement.style.width = `${size.width}px`;
+    this.syncCellHeight();
+    this.onLayoutChange(this.getLayoutInfo());
   }
 }

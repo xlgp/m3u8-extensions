@@ -2,6 +2,7 @@ import { HLS_LOW_MEMORY_CONFIG, DPLAYER_OPTIONS, INITIAL_VOLUME } from './config
 
 const PLAYABLE_STATES = ['loading', 'active', 'paused'];
 const UI_AUTO_HIDE_MS = 3000; // 鼠标静止 3 秒后隐藏操作条与已加载视频的 form
+let fullscreenCount = 0; // 同时处于全屏/网页全屏的播放器数量
 
 // 单个播放区：持有一个 DPlayer 实例（完整控制器 UI）以及它内部创建的 Hls 实例。
 // Hls 由 DPlayer 用 pluginOptions.hls 创建，可通过 player.plugins.hls 取回继续做内存调度。
@@ -161,9 +162,24 @@ export class ScreenController {
     this._bindVideoEvents();
     if (this.hls) this._bindHlsEvents();
 
-    // 全屏时提升所在层，否则 mount 的 z-index:0 会把全屏播放器压在表单之下。
-    const raise = () => { this.mount.style.zIndex = '100'; };
-    const drop = () => { this.mount.style.zIndex = ''; };
+    // 全屏时提升所在层，否则 mount 的 z-index:0 会把全屏播放器压在表单之下；
+    // 同时隐藏栅格的缩放手柄与浮动按钮，避免它们盖在放大的视频上。
+    let raised = false;
+    const raise = () => {
+      if (raised) return;
+      raised = true;
+      this.mount.style.zIndex = '100';
+      fullscreenCount++;
+      document.body.classList.add('player-fullscreen');
+    };
+    const drop = () => {
+      if (!raised) return;
+      raised = false;
+      this.mount.style.zIndex = '';
+      fullscreenCount = Math.max(0, fullscreenCount - 1);
+      if (!fullscreenCount) document.body.classList.remove('player-fullscreen');
+    };
+    this._dropFullscreen = drop;
     dp.on('fullscreen', raise);
     dp.on('webfullscreen', raise);
     dp.on('fullscreen_cancel', drop);
@@ -302,6 +318,11 @@ export class ScreenController {
   _teardown({ clearInput = true } = {}) {
     this._tearingDown = true;
     this._hideUi();
+    // 播放区在全屏状态下被删除时也要退出全屏态，避免 body 标记残留。
+    if (this._dropFullscreen) {
+      this._dropFullscreen();
+      this._dropFullscreen = null;
+    }
     if (this.player) {
       this.player.destroy();
       this.player = null;

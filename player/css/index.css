@@ -5,15 +5,51 @@ html, body {
   background-color: #1a1a1a;
 }
 
-.toolbar {
-  height: 40px;
+/* 栅格按 √2 格比例居中，窗口比例变化时两边最多留白 */
+body {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 右下角浮动新增按钮 + 提示 */
+.floating-actions {
+  position: fixed;
+  z-index: 1000;
+  right: 16px;
+  bottom: 16px;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 10px;
-  box-sizing: border-box;
-  background-color: #141414;
-  border-bottom: 1px solid #2c2c2c;
+  pointer-events: none;
+}
+
+.floating-actions>* {
+  pointer-events: auto;
+}
+
+.toast {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  max-width: 260px;
+  padding: 8px 12px;
+  border: 1px solid #3a3a3a;
+  border-radius: 4px;
+  background-color: #1a1a1aee;
+  color: #d0d0d0;
+  font-size: 12px;
+  white-space: nowrap;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(6px);
+  transition: opacity 0.3s ease, transform 0.3s ease, visibility 0.3s;
+}
+
+.toast.show {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
 }
 
 .add-btn {
@@ -30,24 +66,40 @@ html, body {
   background-color: #333;
 }
 
-.status-bar {
-  margin-left: auto;
-  display: flex;
-  gap: 12px;
-  color: #8a8a8a;
-  font-size: 12px;
-  pointer-events: none;
-}
-
-/* gridstack 容器高度由 JS 按视口计算，满屏不滚动 */
+/* 宽度由 JS 按 √2 格比例设置，高度由 gridstack 的 minRow/cellHeight 计算 */
 .grid-stack {
-  width: 100%;
+  flex: 0 0 auto;
   background-color: #1a1a1a;
 }
 
+/* gridstack 的 animate 会给容器本身加 width/height 过渡；
+   窗口缩放时容器宽度延迟生效会让格宽与格高不同步，区块比例失真。 */
+.grid-stack.grid-stack-animate {
+  transition: none;
+}
+
+/* 外层区块本身是拖拽手柄；缩放手柄始终可见，便于按倍数档位拖动 */
 .grid-stack-item-content {
   overflow: hidden !important;
   background-color: #000;
+  cursor: move;
+}
+
+.grid-stack-item>.ui-resizable-se {
+  width: 24px;
+  height: 24px;
+  opacity: 0.4;
+  z-index: 110;
+}
+
+.grid-stack-item:hover>.ui-resizable-se {
+  opacity: 1;
+}
+
+/* 播放器全屏/网页全屏时，缩放手柄与右下角浮动按钮不应盖住放大的视频 */
+body.player-fullscreen .grid-stack-item>.ui-resizable-se,
+body.player-fullscreen .floating-actions {
+  display: none;
 }
 
 .vd-wapper {
@@ -149,14 +201,13 @@ form .close {
   display: flex;
   position: absolute;
   z-index: 3;
-  right: 4%;
-  bottom: 70px;
+  right: 1%;
+  bottom: 150px;
   align-items: center;
   gap: 10px;
   padding: 6px 10px;
   border-radius: 4px;
   background-color: #00000099;
-  cursor: move;
   opacity: 0;
   visibility: hidden;
   pointer-events: none;

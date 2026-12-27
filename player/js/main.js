@@ -3,15 +3,18 @@ import { LayoutManager, ORIENTATION } from './layout.js';
 import { ScreenController } from './screen.js';
 import { MemoryManager } from './memory.js';
 
-const activeInfo = document.getElementById('activeInfo');
-const memInfo = document.getElementById('memInfo');
+const toast = document.getElementById('toast');
+let toastTimer = null;
+
+function showToast(message) {
+  toast.textContent = message;
+  toast.classList.add('show');
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.classList.remove('show'), 2000);
+}
 
 const manager = new MemoryManager({
-  maxActivePlayers: playerConfig.maxActivePlayers,
-  onStatus: ({ active, max, degraded, heapMB }) => {
-    activeInfo.textContent = `活跃 ${active}/${max}${degraded ? '（内存降级）' : ''}`;
-    memInfo.textContent = heapMB === null ? '' : `JS 堆 ${heapMB} MB`;
-  }
+  maxActivePlayers: playerConfig.maxActivePlayers
 });
 
 // wrapper -> ScreenController 的映射，便于按 DOM 反查控制器
@@ -33,19 +36,16 @@ function findAreaByWrapper(wrapper) {
   return layout.areas.find((area) => area.wrapper === wrapper);
 }
 
-// 创建一个新的播放区并绑定控制器
-function createScreen(orientation = ORIENTATION.LANDSCAPE) {
+// 在最大空余区域创建一个新的播放区并绑定控制器；放不下时返回 null。
+function createScreen(orientation) {
   const area = layout.addArea(orientation);
+  if (!area) return null;
   const screen = new ScreenController(area.wrapper, {
     onActivity: (item) => manager.touch(item),
     onStateChange: () => manager.enforce(),
-    onOrientationDetected: (item, detected) => {
-      const target = findAreaByWrapper(item.wrapper);
-      if (target) layout.setOrientation(target.itemEl, detected);
-    },
     onToggleOrientation: (item) => {
       const target = findAreaByWrapper(item.wrapper);
-      if (target) layout.toggleOrientation(target.itemEl);
+      if (target && !layout.toggleOrientation(target.itemEl)) showToast('空间不足，无法切换方向');
     },
     onRemove: (item) => removeScreen(item)
   });
@@ -64,21 +64,29 @@ function removeScreen(screen) {
   syncLayoutBudget();
 }
 
-// 顶部工具栏：新增横屏/竖屏播放区
+// 右下角浮动按钮：指定方向新增播放区
 document.querySelectorAll('.add-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
     const orientation = btn.dataset.orientation || ORIENTATION.LANDSCAPE;
     const screen = createScreen(orientation);
+    if (!screen) {
+      showToast(layout.isFull() ? '页面已铺满，无法新增播放区' : '该方向已无空余区域');
+      return;
+    }
     screen.input.focus();
   });
 });
 
-// 新链接优先使用空闲播放区；没有空闲时按视频数量动态新增一个播放区。
-// 新增时先按默认横屏占位，视频元数据到达后自动切换为横屏或竖屏。
+// 新链接优先使用空闲播放区；没有空闲时在最大空余区域新增一个区块。
+// 视频元数据不再驱动布局，区块方向只由用户手动调整。
 function assignUrl(url) {
   let target = [...screens.values()].find((screen) => screen.state === 'idle');
   if (!target) {
-    target = createScreen(ORIENTATION.LANDSCAPE);
+    target = createScreen();
+    if (!target) {
+      showToast('页面已铺满，无法新增播放区');
+      return;
+    }
   }
   manager.touch(target);
   target.load(url);
@@ -91,8 +99,8 @@ function resumeAfterGesture() {
 document.addEventListener('pointerdown', resumeAfterGesture, true);
 document.addEventListener('keydown', resumeAfterGesture, true);
 
-// 页面默认一个横屏播放区
-createScreen(ORIENTATION.LANDSCAPE);
+// 页面默认一个播放区（取当前最大的合法形状）
+createScreen();
 
 const initialUrl = new URLSearchParams(location.search).get('url');
 if (initialUrl) assignUrl(initialUrl);

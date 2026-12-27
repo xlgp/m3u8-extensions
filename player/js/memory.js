@@ -21,6 +21,7 @@ export class MemoryManager {
       if (changed) this.enforce();
     }, { threshold: [0, 0.25] });
 
+    // 页面隐藏（切标签 / 最小化 / 失焦）时仍保持播放，只重新按配额调度一次。
     document.addEventListener('visibilitychange', () => this.enforce());
     this._startMemoryWatch();
   }
@@ -54,15 +55,15 @@ export class MemoryManager {
   }
 
   enforce() {
+    // 不检查 document.hidden：隐藏时也不暂停，仅由可见播放区数量与配额决定谁在播。
     const candidates = this.screens
-      .filter((screen) => screen.isPlayable() && screen.visible && !document.hidden)
+      .filter((screen) => screen.isPlayable() && screen.visible)
       .sort((a, b) => b.lastActiveAt - a.lastActiveAt);
     const active = candidates.slice(0, this.effectiveMax());
 
     for (const screen of this.screens) {
       if (!screen.isPlayable()) continue;
-      if (document.hidden) screen.deactivate('页面已隐藏，已暂停');
-      else if (!screen.visible) screen.deactivate('播放区不可见，已暂停');
+      if (!screen.visible) screen.deactivate('播放区不可见，已暂停');
       else if (active.includes(screen)) screen.activate();
       else screen.deactivate(`超出同时播放上限 ${this.effectiveMax()} 路，点击本屏播放`);
     }
