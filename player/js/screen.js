@@ -1,4 +1,5 @@
 import { HLS_LOW_MEMORY_CONFIG, DPLAYER_OPTIONS, INITIAL_VOLUME } from './config.js';
+import { registerVideo, unregisterVideo } from './video-background.js';
 
 const PLAYABLE_STATES = ['loading', 'active', 'paused'];
 const UI_AUTO_HIDE_MS = 3000; // 鼠标静止 3 秒后隐藏操作条与已加载视频的 form
@@ -149,6 +150,8 @@ export class ScreenController {
     this.player = dp;
     this.video = dp.video;
     this.hls = dp.plugins.hls || null;
+    // 每个视频独立取当前帧作背景，首次用第一帧
+    registerVideo(this.video);
 
     // 无 link 的菜单项会被 DPlayer 渲染成 javascript: URL，在 MV3 CSP 下只是徒增警告。
     this.mount.querySelectorAll('.dplayer-menu-item a').forEach((anchor) => {
@@ -323,6 +326,7 @@ export class ScreenController {
       this._dropFullscreen();
       this._dropFullscreen = null;
     }
+    unregisterVideo(this.video);
     if (this.player) {
       this.player.destroy();
       this.player = null;
