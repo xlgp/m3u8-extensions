@@ -78,7 +78,7 @@ body {
   transition: none;
 }
 
-/* 外层区块本身是拖拽手柄；缩放手柄始终可见，便于按倍数档位拖动 */
+/* 外层区块本身是拖拽手柄 */
 .grid-stack-item-content {
   overflow: hidden !important;
   background-color: #000;
@@ -88,11 +88,15 @@ body {
 .grid-stack-item>.ui-resizable-se {
   width: 24px;
   height: 24px;
-  opacity: 0.4;
   z-index: 110;
+  opacity: 0;
 }
 
-.grid-stack-item:hover>.ui-resizable-se {
+.grid-stack-item:has(>.grid-stack-item-content .vd-wapper[data-ui="show"])>.ui-resizable-se {
+  opacity: 0.4;
+}
+
+.grid-stack-item:has(>.grid-stack-item-content .vd-wapper[data-ui="show"]):hover>.ui-resizable-se {
   opacity: 1;
 }
 
