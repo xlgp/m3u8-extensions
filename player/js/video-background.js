@@ -158,9 +158,24 @@ function updateBackground(entry, first = false) {
 
 function onFirstFrame(event) {
     const entry = entries.get(event.currentTarget);
-    if (entry && !entry.lastFrame) {
-        updateBackground(entry, true);
-    }
+    if (!entry || entry.lastFrame) return;
+
+    // 等待浏览器完成一帧合成后再 drawImage，避免 loadeddata 刚触发时画到空帧。
+    requestAnimationFrame(() => {
+        if (entries.get(entry.video) === entry && !entry.lastFrame) {
+            updateBackground(entry, true);
+            requestAnimationFrame(() => {
+                if (entries.get(entry.video) === entry && !entry.lastFrame) {
+                    updateBackground(entry, true);
+                }
+            });
+        }
+    });
+}
+
+function onDecodedFrame(entry) {
+    if (!entry || entry.lastFrame) return;
+    onFirstFrame({ currentTarget: entry.video });
 }
 
 function hasPendingFirstFrame() {
@@ -213,7 +228,20 @@ export function registerVideo(video) {
     }
     const entry = createEntry(video);
     entries.set(video, entry);
-    video.addEventListener("loadeddata", onFirstFrame);
+
+    for (const eventName of ["loadedmetadata", "loadeddata", "canplay", "seeked", "playing"]) {
+        video.addEventListener(eventName, onFirstFrame);
+    }
+    if (typeof video.requestVideoFrameCallback === "function") {
+        const retryDecodedFrame = () => {
+            onDecodedFrame(entry);
+            if (entries.get(video) === entry && !entry.lastFrame) {
+                entry.videoFrameCallbackId = video.requestVideoFrameCallback(retryDecodedFrame);
+            }
+        };
+        entry.videoFrameCallbackId = video.requestVideoFrameCallback(retryDecodedFrame);
+    }
+
     if (enabled) {
         updateBackground(entry, true); // 已就绪时立即取到第一帧
     }
@@ -225,7 +253,13 @@ export function unregisterVideo(video) {
     if (!entry) {
         return;
     }
-    video.removeEventListener("loadeddata", onFirstFrame);
+    for (const eventName of ["loadedmetadata", "loadeddata", "canplay", "seeked", "playing"]) {
+        video.removeEventListener(eventName, onFirstFrame);
+    }
+    if (entry.videoFrameCallbackId != null
+        && typeof video.cancelVideoFrameCallback === "function") {
+        video.cancelVideoFrameCallback(entry.videoFrameCallbackId);
+    }
     entry.generation++;
     entry.transitioning = false;
     restoreStyle(entry);
