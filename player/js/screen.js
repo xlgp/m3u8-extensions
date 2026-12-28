@@ -40,6 +40,7 @@ export class ScreenController {
     this._tearingDown = false;
     this._orientationReported = false; // 每条流只自动判定一次横竖屏，避免覆盖用户手动切换
     this._uiHideTimer = null; // 鼠标静止后隐藏操作条与已加载 form 的计时器
+    this._videoHandlers = null; // 当前 video 实例注册的媒体事件回调，用于销毁前显式解绑
 
     this.wrapper.dataset.ui = 'hide';
     this._bindEvents();
@@ -205,28 +206,66 @@ export class ScreenController {
   }
 
   _bindVideoEvents() {
-    // DPlayer 的音量控件改的是 volume，这里让 muted 与其同步，避免调高音量后仍无声。
-    this.video.addEventListener('volumechange', () => {
-      if (this.video.volume === 0 && !this.video.muted) this.video.muted = true;
-      else if (this.video.volume > 0 && this.video.muted) this.video.muted = false;
-    });
+    const video = this.video;
 
-    // 用户手动点播放（DPlayer 按钮或手势恢复）成功后，清除等待标记与手动暂停标记。
-    this.video.addEventListener('play', () => {
+    const volumeChangeHandler = () => {
+      if (this.video !== video) return;
+      if (video.volume === 0 && !video.muted) video.muted = true;
+      else if (video.volume > 0 && video.muted) video.muted = false;
+    };
+
+    const playHandler = () => {
+      if (this.video !== video) return;
       this._awaitingGesture = false;
       this._userPaused = false;
       if (this._wantedActive && this.state === 'paused') this.setState('active');
-    });
+    };
 
-    // 用户通过 DPlayer 控件手动暂停时，_wantedActive 仍为 true（调度器主动暂停前会先置 false），
-    // 据此记住用户意图，切回页面重新调度时不自动恢复播放。
-    this.video.addEventListener('pause', () => {
-      if (!this._tearingDown && this._wantedActive) this._userPaused = true;
-    });
+    const pauseHandler = () => {
+      if (this.video === video && !this._tearingDown && this._wantedActive) this._userPaused = true;
+    };
 
-    this.video.addEventListener('error', () => {
-      if (!this._tearingDown && this.state !== 'error') this._fail('视频加载失败');
-    });
+    const errorHandler = (event) => {
+      // destroy() 后旧 video 仍可能异步派发 error，不能让它影响新播放器实例。
+      if (this._tearingDown || this.video !== video || this.state === 'error') return;
+      const mediaError = video.error;
+      console.error('video error', {
+        code: mediaError ? mediaError.code : null,
+        message: mediaError ? mediaError.message : '',
+        src: video.currentSrc,
+        event
+      });
+      // hls.js handles media errors and reports unrecoverable ones through its own error event.
+      if (this.hls) return;
+      this._fail('视频加载失败');
+    };
+
+    this._videoHandlers = {
+      video,
+      volumechange: volumeChangeHandler,
+      play: playHandler,
+      pause: pauseHandler,
+      error: errorHandler
+    };
+
+    video.addEventListener('volumechange', volumeChangeHandler);
+    video.addEventListener('play', playHandler);
+    video.addEventListener('pause', pauseHandler);
+    video.addEventListener('error', errorHandler);
+  }
+
+  _unbindVideoEvents(video = this.video) {
+    if (!this._videoHandlers) return;
+
+    const handlers = this._videoHandlers;
+    const target = handlers.video || video;
+    if (target) {
+      target.removeEventListener('volumechange', handlers.volumechange);
+      target.removeEventListener('play', handlers.play);
+      target.removeEventListener('pause', handlers.pause);
+      target.removeEventListener('error', handlers.error);
+    }
+    this._videoHandlers = null;
   }
 
   _bindHlsEvents() {
@@ -327,6 +366,7 @@ export class ScreenController {
       this._dropFullscreen = null;
     }
     unregisterVideo(this.video);
+    this._unbindVideoEvents(this.video);
     if (this.player) {
       this.player.destroy();
       this.player = null;
