@@ -14,6 +14,10 @@ const MIN_COLUMNS = 24;
 const MAX_COLUMNS = 72;
 const MIN_ROWS = 12;
 const MAX_ROWS = 60;
+const MIN_AREA_SIZE = {
+  [ORIENTATION.LANDSCAPE]: { width: 240, height: 170 },
+  [ORIENTATION.PORTRAIT]: { width: 170, height: 240 }
+};
 
 // 选一组整数列数/行数，使 cellWidth/cellHeight 尽量逼近 √2。
 export function chooseGridSize(viewportWidth, viewportHeight) {
@@ -179,11 +183,29 @@ export class LayoutManager {
     return contacts * 10000 - (rect.y * columns + rect.x);
   }
 
+  _minimumGridSize(orientation) {
+    const minSize = MIN_AREA_SIZE[orientation];
+    return {
+      minW: Math.ceil(minSize.width / this.cellSize.cellWidth),
+      minH: Math.ceil(minSize.height / this.cellSize.cellHeight)
+    };
+  }
+
+  _meetsMinimumSize(shape) {
+    const minSize = MIN_AREA_SIZE[shape.orientation];
+    return shape.w * this.cellSize.cellWidth >= minSize.width
+      && shape.h * this.cellSize.cellHeight >= minSize.height;
+  }
+
   // 在空余区域中找「尽大」的合法区块；只新增，不改动任何已有区块。
   findPlacement(orientation) {
     const { columns, rows } = this.gridSize;
     const nodes = this.occupied();
     for (const shape of legalShapes(orientation, columns, rows)) {
+      const minSize = MIN_AREA_SIZE[shape.orientation];
+      if (shape.w * this.cellSize.cellWidth < minSize.width
+        || shape.h * this.cellSize.cellHeight < minSize.height) continue;
+
       let best = null;
       for (let y = 0; y + shape.h <= rows; y++) {
         for (let x = 0; x + shape.w <= columns; x++) {
@@ -218,11 +240,15 @@ export class LayoutManager {
     itemEl.setAttribute('gs-y', String(placement.y));
     itemEl.setAttribute('gs-w', String(placement.w));
     itemEl.setAttribute('gs-h', String(placement.h));
+    const minimum = this._minimumGridSize(placement.orientation);
+    itemEl.setAttribute('gs-min-w', String(minimum.minW));
+    itemEl.setAttribute('gs-min-h', String(minimum.minH));
     this.gridElement.appendChild(itemEl);
 
     const area = { itemEl, wrapper, orientation: placement.orientation, n: placement.n };
     this.areas.push(area);
     this.grid.makeWidget(itemEl);
+    this.grid.update(itemEl, minimum);
     this.onLayoutChange(this.getLayoutInfo());
     return area;
   }
@@ -250,6 +276,7 @@ export class LayoutManager {
     if (!node) return null;
     for (const shape of legalShapes(orientation, this.gridSize.columns, this.gridSize.rows)) {
       if (shape.n > startN) continue;
+      if (!this._meetsMinimumSize(shape)) continue;
       if (this.isFree({ x: node.x, y: node.y, w: shape.w, h: shape.h }, area.itemEl)) return shape;
     }
     return null;
@@ -280,8 +307,11 @@ export class LayoutManager {
         || this.fitShape(area, other, near.n)
         || this.fitShape(area, area.orientation, area.n);
       if (!shape) continue;
+      const minimum = this._minimumGridSize(shape.orientation);
       if (shape.w !== node.w || shape.h !== node.h) {
-        this.grid.update(area.itemEl, { w: shape.w, h: shape.h });
+        this.grid.update(area.itemEl, { w: shape.w, h: shape.h, ...minimum });
+      } else {
+        this.grid.update(area.itemEl, minimum);
       }
       this._syncShape(area, shape);
     }
@@ -297,7 +327,11 @@ export class LayoutManager {
       : ORIENTATION.PORTRAIT;
     const shape = this.fitShape(area, next, area.n);
     if (!shape) return false;
-    this.grid.update(itemEl, { w: shape.w, h: shape.h });
+    this.grid.update(itemEl, {
+      w: shape.w,
+      h: shape.h,
+      ...this._minimumGridSize(shape.orientation)
+    });
     this._syncShape(area, shape);
     this.onLayoutChange(this.getLayoutInfo());
     return true;

@@ -205,11 +205,11 @@ form .close {
   display: flex;
   position: absolute;
   z-index: 3;
-  right: 1%;
-  bottom: 150px;
+  right: 2%;
+  bottom: 60px;
   align-items: center;
-  gap: 10px;
-  padding: 6px 10px;
+  gap: 6px;
+  padding: 4px 6px;
   border-radius: 4px;
   background-color: #00000099;
   opacity: 0;
@@ -228,7 +228,7 @@ form .close {
 }
 
 .orientation-btn {
-  padding: 6px 16px;
+  padding: 6px 10px;
   border: none;
   border-radius: 3px;
   background-color: #262626cc;
@@ -241,8 +241,8 @@ form .close {
 .clear {
   padding: 0;
   border: none;
-  width: 40px;
-  height: 40px;
+  width: 30px;
+  height: 30px;
   display: flex;
   background-color: #252525d1;
   border-radius: 50%;

@@ -70,7 +70,7 @@ document.querySelectorAll('.add-btn').forEach((btn) => {
     const orientation = btn.dataset.orientation || ORIENTATION.LANDSCAPE;
     const screen = createScreen(orientation);
     if (!screen) {
-      showToast(layout.isFull() ? '页面已铺满，无法新增播放区' : '该方向已无空余区域');
+      showToast('剩余空间不足，无法创建最小尺寸的播放区');
       return;
     }
     screen.input.focus();
@@ -84,7 +84,7 @@ function assignUrl(url) {
   if (!target) {
     target = createScreen();
     if (!target) {
-      showToast('页面已铺满，无法新增播放区');
+      showToast('剩余空间不足，无法创建最小尺寸的播放区');
       return;
     }
   }
