@@ -130,19 +130,20 @@ body.player-fullscreen .floating-actions {
   justify-content: center;
 }
 
-/* DPlayer 挂载层：独立层叠上下文，控制器不会盖住表单与操作按钮 */
-.vd-wapper>.dplayer-mount {
+/* 播放器挂载层：独立层叠上下文，播放器控制器不会盖住表单与操作按钮 */
+.vd-wapper>.player-mount {
   position: absolute;
   inset: 0;
   z-index: 0;
 }
 
-.vd-wapper>.dplayer-mount>.dplayer {
+/* DPlayer 私有样式；更换播放器时在此替换为新播放器的尺寸规则 */
+.vd-wapper>.player-mount>.dplayer {
   width: 100%;
   height: 100%;
 }
 
-.dplayer-mount .dplayer-video {
+.player-mount .dplayer-video {
   object-fit: contain;
 }
 

@@ -1,3 +1,5 @@
+import { PLAYER_DRAG_CANCEL } from './player-adapter.js';
+
 // 满屏 √2 栅格布局，基于 gridstack 14。
 // 设计要点：
 // - 格子的像素宽高比精确为 √2，于是 n×n 格的区块为 √2:1，n×2n 格的区块为 1:√2；
@@ -86,7 +88,7 @@ export function createAreaElement(orientation) {
   wrapper.dataset.form = 'show';
   wrapper.dataset.orientation = orientation;
   wrapper.innerHTML = `
-    <div class="dplayer-mount"></div>
+    <div class="player-mount"></div>
     <div class="state-hint"></div>
     <div class="area-toolbar">
       <button class="orientation-btn" type="button" title="切换横竖方向">${orientation === ORIENTATION.PORTRAIT ? '竖' : '横'}</button>
@@ -121,12 +123,12 @@ export class LayoutManager {
       animate: true,
       alwaysShowResizeHandle: true,
       resizable: { handles: 'se' },
-      // 拖拽外层区块本身，内部输入、DPlayer 控件与操作条不触发拖拽
+      // 拖拽外层区块本身，内部输入、播放器控件与操作条不触发拖拽
       draggable: {
         handle: '.grid-stack-item-content',
         appendTo: 'body',
         scroll: false,
-        cancel: 'input, textarea, button, form, .area-toolbar, .dplayer-controller, .dplayer-menu, .ui-resizable-handle'
+        cancel: `input, textarea, button, form, .area-toolbar, ${PLAYER_DRAG_CANCEL}, .ui-resizable-handle`
       }
     }, gridElement);
 
