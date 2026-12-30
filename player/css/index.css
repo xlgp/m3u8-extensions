@@ -179,13 +179,22 @@ form {
 
 form input {
   width: 100%;
-  border: none;
+  border: 1px solid #3a3a3a57;
   background-color: #222222cf;
   border-radius: 3px;
   padding: 12px;
   color: white;
   padding-right: 40px;
   box-sizing: border-box;
+  outline: none;
+  transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+form:hover input,
+form:focus-within input {
+  border-color: #c4c4c4e0;
+  background-color: #222222e6;
+  box-shadow: 0 0 6px #ffffff1a;
 }
 
 form .close {
@@ -199,6 +208,18 @@ form .close {
   background-image: url('../img/close.svg');
   background-repeat: no-repeat;
   background-size: cover;
+  opacity: 0.35;
+  transition: opacity 0.2s ease, background-color 0.2s ease;
+}
+
+form:hover .close,
+form:focus-within .close {
+  opacity: 0.9;
+}
+
+form .close:hover {
+  opacity: 1;
+  background-color: #ffffff24;
 }
 
 /* 右下角操作条：拖拽手柄 + 横竖屏切换 + 删除，鼠标活动显示，静止数秒后隐藏 */
