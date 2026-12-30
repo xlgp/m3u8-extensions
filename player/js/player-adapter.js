@@ -21,14 +21,14 @@ export const PLAYER_DRAG_CANCEL = '.dplayer-controller, .dplayer-menu';
 
 // 默认值对照：maxBufferLength 30s、maxMaxBufferLength 600s、maxBufferSize 60MB、
 // backBufferLength 90s、frontBufferFlushThreshold Infinity、capLevelToPlayerSize false。
-// 多屏同播时主要内存来自 MSE SourceBuffer 与解码帧缓冲，这里全部收紧。
+// 多屏同播时主要内存来自 MSE SourceBuffer 与解码帧缓冲，这里收紧缓冲相关参数。
 const HLS_LOW_MEMORY_CONFIG = {
   autoStartLoad: false, // 由 MemoryManager 决定哪几路可以开始拉流
   maxBufferLength: 10,
   maxMaxBufferLength: 30,
   maxBufferSize: 15 * 1000 * 1000,
   backBufferLength: 10,
-  frontBufferFlushThreshold: 20,
+  frontBufferFlushThreshold: 20, // 限制前向缓冲继续膨胀
   capLevelToPlayerSize: true, // 小播放区不拉高分辨率流
   lowLatencyMode: false,
   enableWorker: true,
@@ -36,6 +36,10 @@ const HLS_LOW_MEMORY_CONFIG = {
   // 指向包内同源文件，避免 hls.js 回退到 blob: Worker。
   workerPath: new URL('../vendor/hls.worker.js', import.meta.url).href
 };
+
+const MEDIA_RETRY_LIMIT = 3;
+const RECOVERY_TIMEOUT_MS = 5000; // 恢复标志最长保留时间，防止未收到缓冲成功事件时永久锁死
+const VIDEO_ERROR_FALLBACK_MS = 1500; // 原生 video error 后等待 hls 错误上报的兜底时间
 
 // DPlayer 全局选项。mutex 必须为 false，否则其默认互斥逻辑会在一路播放时暂停其他屏。
 // autoplay 交给 MemoryManager 控制；danmaku 不启用，避免外部弹幕接口与额外开销。
@@ -60,19 +64,43 @@ export class DPlayerAdapter {
     this.onEvent = onEvent;
     this.destroyed = false;
     this.loadingEnabled = false; // 内存调度当前是否允许这一路拉流
+    this.loadingStarted = false; // 是否已首次 startLoad，之后只做 pause/resumeBuffering
+    this.recovering = false; // 媒体错误恢复互斥，防止同一错误重复触发
     this.retryCount = 0;
+    this._pendingResumeTime = 0; // 恢复时恰好被停用，待下次激活续播的位置
+    this._recoveryTimer = null;
+    this._nativeErrorTimer = null;
     this._onVideoError = null;
 
     const dp = new window.DPlayer({
       ...DPLAYER_OPTIONS,
       container: mount,
-      pluginOptions: { hls: HLS_LOW_MEMORY_CONFIG },
       contextmenu: [
         { text: '复制链接', click: () => navigator.clipboard && navigator.clipboard.writeText(url) },
         { text: '重新加载', click: () => onReload() },
         { text: '删除播放区', click: () => onRemove() }
       ],
-      video: { url, type: 'hls' }
+      video: {
+        // 传入空 url，避免 DPlayer 模板给 <video> 写入原生 src 先触发浏览器原生 HLS。
+        url: '',
+        type: 'hls',
+        // DPlayer 1.27 在浏览器声称支持原生 HLS 时（Chrome 142+ canPlayType 返回 "maybe"）
+        // 会把 hls 类型降级为 normal 而不创建 hls.js 实例，导致走浏览器原生 HLS 并在部分
+        // TS 流上报 DTS 乱序。这里通过 customType.hls 绕过其降级判断，固定使用 hls.js + MSE。
+        customType: {
+          hls: (video, player) => {
+            const hls = new window.Hls(HLS_LOW_MEMORY_CONFIG);
+            player.plugins.hls = hls;
+            player.options.video.url = url;
+            hls.loadSource(url);
+            hls.attachMedia(video);
+            player.events.on('destroy', () => {
+              hls.destroy();
+              delete player.plugins.hls;
+            });
+          }
+        }
+      }
     });
     this.player = dp;
     this.video = dp.video;
@@ -128,7 +156,8 @@ export class DPlayerAdapter {
   }
 
   _bindVideoError() {
-    // 原生 video 错误：使用 hls.js 时错误由其自己的 ERROR 事件上报，避免重复触发。
+    // 原生 video 错误：优先交给 hls.js 的 ERROR 事件处理。
+    // 若短时间内没有收到 hls 错误且错误仍在，兜底触发一次媒体恢复，避免静默卡死。
     this._onVideoError = (event) => {
       if (this.destroyed) return;
       const mediaError = this.video.error;
@@ -138,7 +167,15 @@ export class DPlayerAdapter {
         src: this.video.currentSrc,
         event
       });
-      if (this.hls) return;
+      if (this.hls) {
+        clearTimeout(this._nativeErrorTimer);
+        this._nativeErrorTimer = setTimeout(() => {
+          this._nativeErrorTimer = null;
+          if (this.destroyed || this.recovering || !this.video || this.video.error !== mediaError) return;
+          this._recoverMediaError({ details: 'videoError' });
+        }, VIDEO_ERROR_FALLBACK_MS);
+        return;
+      }
       this._emit('error', '视频加载失败');
     };
     this.video.addEventListener('error', this._onVideoError);
@@ -156,6 +193,20 @@ export class DPlayerAdapter {
       const level = data && data.levels && data.levels[0];
       if (level) this._emitMetadata(level.width, level.height);
     });
+    // 有新分片成功追加即说明播放恢复，清零重试计数并解除恢复锁。
+    hls.on(Hls.Events.FRAG_BUFFERED, () => {
+      if (this.destroyed) return;
+      this.retryCount = 0;
+      this._clearRecovery();
+    });
+  }
+
+  _clearRecovery() {
+    this.recovering = false;
+    clearTimeout(this._recoveryTimer);
+    this._recoveryTimer = null;
+    clearTimeout(this._nativeErrorTimer);
+    this._nativeErrorTimer = null;
   }
 
   // 直播流隐藏进度条/倍速，显示 LIVE 标记（DPlayer 私有行为）。
@@ -169,35 +220,111 @@ export class DPlayerAdapter {
 
   _onHlsError(data) {
     if (this.destroyed || !data || !data.fatal || !this.hls) return;
+    if (this._nativeErrorTimer) {
+      clearTimeout(this._nativeErrorTimer);
+      this._nativeErrorTimer = null;
+    }
     const Hls = window.Hls;
-    if (this.retryCount < 3) {
-      if (data.type === Hls.ErrorTypes.NETWORK_ERROR && this.loadingEnabled) {
+    if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+      if (this.loadingEnabled && this.retryCount < MEDIA_RETRY_LIMIT) {
         this.retryCount++;
+        this.loadingStarted = true;
         this.hls.startLoad();
         return;
       }
-      if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-        this.retryCount++;
-        this.hls.recoverMediaError();
-        return;
-      }
+      this._emit('error', `播放失败：${data.details || '网络错误'}`);
+      return;
+    }
+    if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+      this._recoverMediaError(data);
+      return;
     }
     this._emit('error', `播放失败：${data.details || '未知错误'}`);
   }
 
-  // 内存调度开关：只在允许拉流时启动加载，其余暂停拉流但保留缓冲与最后一帧。
+  // 媒体错误恢复：hls.js 的 recoverMediaError 内部只在 currentTime 为真时 startLoad，
+  // autoStartLoad:false 下 0 秒处会静默停住；这里统一接管续播位置：
+  // 首次原位恢复，连续失败则跳过出错分片，避免在同一坏片循环重试。
+  _recoverMediaError(data) {
+    if (this.recovering) return;
+    if (this.retryCount >= MEDIA_RETRY_LIMIT) {
+      this._emit('error', `播放失败：${(data && data.details) || '媒体解码错误'}`);
+      return;
+    }
+    this.retryCount++;
+    this.recovering = true;
+    clearTimeout(this._recoveryTimer);
+    this._recoveryTimer = setTimeout(() => {
+      this.recovering = false;
+      this._recoveryTimer = null;
+    }, RECOVERY_TIMEOUT_MS);
+
+    const video = this.video;
+    const currentTime = video ? video.currentTime : 0;
+    const frag = data && data.frag;
+    if (this.retryCount > 1 && frag && frag.end && currentTime < frag.end) {
+      this._restartLoading(frag.end + 0.1);
+      return;
+    }
+    if (this.retryCount === 1) {
+      this.hls.recoverMediaError();
+      if (this.loadingEnabled) {
+        this.loadingStarted = true;
+        if (!currentTime) this.hls.startLoad();
+      } else {
+        this.loadingStarted = false;
+        this._pendingResumeTime = currentTime;
+        this.hls.stopLoad();
+      }
+      return;
+    }
+    this._restartLoading(currentTime);
+  }
+
+  // 重建 MediaSource 并从指定位置继续拉流，用于跳过出错分片或原位重试。
+  _restartLoading(resumeTime) {
+    const hls = this.hls;
+    const video = this.video;
+    if (!hls || !video) return;
+    this.loadingStarted = false;
+    hls.stopLoad();
+    hls.detachMedia();
+    hls.attachMedia(video);
+    if (!this.loadingEnabled) {
+      this._pendingResumeTime = resumeTime;
+      return;
+    }
+    this.loadingStarted = true;
+    if (resumeTime > 0) hls.startLoad(resumeTime);
+    else hls.startLoad();
+  }
+
+  // 内存调度开关：首次激活才 startLoad；之后只暂停/恢复缓冲调度，
+  // 避免 stopLoad 中断在途分片或 append 后重新追加同一分片导致 DTS 乱序。
   setLoading(enabled) {
     this.loadingEnabled = Boolean(enabled);
     if (!this.hls) return;
-    if (this.loadingEnabled) this.hls.startLoad();
-    else this.hls.stopLoad();
+    if (this.loadingEnabled) {
+      if (!this.loadingStarted) {
+        this.loadingStarted = true;
+        const resumeTime = this._pendingResumeTime;
+        this._pendingResumeTime = 0;
+        if (resumeTime > 0) this.hls.startLoad(resumeTime);
+        else this.hls.startLoad();
+      } else {
+        this.hls.resumeBuffering();
+      }
+    } else if (this.loadingStarted) {
+      this.hls.pauseBuffering();
+    }
   }
 
   // DPlayer#destroy 会清空 DOM、解绑全局快捷键/右键监听，
-  // 并通过 destroy 事件销毁其内部 Hls 实例，释放 MediaSource 与解码器。
+  // 并通过 destroy 事件销毁 customType.hls 中创建的 Hls 实例，释放 MediaSource 与解码器。
   destroy() {
     if (this.destroyed) return;
     this.destroyed = true;
+    this._clearRecovery();
     if (this._onVideoError && this.video) {
       this.video.removeEventListener('error', this._onVideoError);
       this._onVideoError = null;
