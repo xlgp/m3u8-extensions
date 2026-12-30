@@ -9,11 +9,19 @@ const FIRST_FRAME_RETRY = 200;
 const FRAME_DRAW_INTERVAL = 100;
 const BLUR_PX = 12;
 const MAX_CAPTURE_WIDTH = 480;
+// 首帧近纯黑时最多拒绝重试的时长，超时后仍采用暗帧兜底，避免暗场视频永远没有背景
+const DARK_FRAME_TIMEOUT = 3000;
+const DARK_SAMPLE_WIDTH = 32;
+const DARK_SAMPLE_HEIGHT = 18;
+const DARK_AVG_LUMA = 20; // 平均亮度低于该值且最大亮度也低于阈值，视为近纯黑
+const DARK_MAX_LUMA = 48;
 
 let enabled = true;
 const entries = new Map(); // HTMLVideoElement -> entry
 let regularTimer = null;
 let firstFrameTimer = null;
+let sampleCanvas = null;
+let sampleCtx = null;
 let taintWarned = false;
 
 // 缓入缓出，让背景变化更柔和
@@ -26,6 +34,8 @@ function createEntry(video) {
         video,
         generation: 0, // 注销或关闭时自增，使进行中的交叉淡化失效
         lastFrame: null,
+        darkFallback: false, // 当前背景是否为暗帧兜底结果，播放开始后据此重新取帧
+        darkSince: null, // 开始拒绝暗帧的时间戳，用于超时兜底
         transitioning: false,
         originalStyle: {
             backgroundImage: video.style.backgroundImage,
@@ -42,6 +52,37 @@ function restoreStyle(entry) {
     video.style.backgroundSize = originalStyle.backgroundSize;
     video.style.backgroundPosition = originalStyle.backgroundPosition;
     video.style.backgroundRepeat = originalStyle.backgroundRepeat;
+}
+
+// 用极小的采样画布估算平均/最大亮度，判断是否是近纯黑帧。
+// 采样失败（如跨域污染画布）按正常帧处理，由 frameToUrl 统一提示。
+function isDarkFrame(video) {
+    if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
+        return false;
+    }
+    if (!sampleCanvas) {
+        sampleCanvas = document.createElement("canvas");
+        sampleCanvas.width = DARK_SAMPLE_WIDTH;
+        sampleCanvas.height = DARK_SAMPLE_HEIGHT;
+        sampleCtx = sampleCanvas.getContext("2d", { willReadFrequently: true });
+    }
+    try {
+        sampleCtx.drawImage(video, 0, 0, DARK_SAMPLE_WIDTH, DARK_SAMPLE_HEIGHT);
+        const { data } = sampleCtx.getImageData(0, 0, DARK_SAMPLE_WIDTH, DARK_SAMPLE_HEIGHT);
+        let sum = 0;
+        let max = 0;
+        for (let i = 0; i < data.length; i += 4) {
+            const luma = data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114;
+            sum += luma;
+            if (luma > max) {
+                max = luma;
+            }
+        }
+        const avg = sum / (data.length / 4);
+        return avg < DARK_AVG_LUMA && max < DARK_MAX_LUMA;
+    } catch (e) {
+        return false;
+    }
 }
 
 function captureFrame(video) {
@@ -132,6 +173,20 @@ function transitionBackground(entry, from, to) {
 // 返回是否已有背景帧；first 为 true 时直接应用首帧，不做交叉淡化
 function updateBackground(entry, first = false) {
     const { video } = entry;
+    const acquiringFirst = first || !entry.lastFrame;
+    const dark = isDarkFrame(video);
+
+    // 首帧近纯黑时不立即采用，短间隔重试等待画面变亮；
+    // 暂停时没有新帧可等，或超过时限仍未变亮，则接受暗帧作为兜底。
+    if (acquiringFirst && dark && !video.paused) {
+        if (!entry.darkSince) {
+            entry.darkSince = performance.now();
+        }
+        if (performance.now() - entry.darkSince < DARK_FRAME_TIMEOUT) {
+            return false;
+        }
+    }
+
     let frame = null;
     try {
         frame = captureFrame(video);
@@ -142,16 +197,19 @@ function updateBackground(entry, first = false) {
     if (!frame) {
         return false;
     }
-    if (first || !entry.lastFrame) {
+    if (acquiringFirst) {
         if (!setImage(entry, frame)) {
             return false;
         }
         entry.lastFrame = frame;
+        entry.darkFallback = dark;
+        entry.darkSince = null;
         return true;
     }
     // 暂停时当前帧没变，跳过无意义的截帧与淡化
     if (!video.paused) {
         transitionBackground(entry, entry.lastFrame, frame);
+        entry.darkFallback = dark;
     }
     return true;
 }
@@ -176,6 +234,19 @@ function onFirstFrame(event) {
 function onDecodedFrame(entry) {
     if (!entry || entry.lastFrame) return;
     onFirstFrame({ currentTarget: entry.video });
+}
+
+// 暗帧兜底后开始播放：清掉兜底帧，重新按暗帧检测取帧（仍有超时兜底）。
+function onPlaying(event) {
+    const entry = entries.get(event.currentTarget);
+    if (!entry) return;
+    if (entry.darkFallback) {
+        entry.lastFrame = null;
+        entry.darkFallback = false;
+        entry.darkSince = performance.now();
+        syncTimers();
+    }
+    onFirstFrame(event);
 }
 
 function hasPendingFirstFrame() {
@@ -229,9 +300,10 @@ export function registerVideo(video) {
     const entry = createEntry(video);
     entries.set(video, entry);
 
-    for (const eventName of ["loadedmetadata", "loadeddata", "canplay", "seeked", "playing"]) {
+    for (const eventName of ["loadedmetadata", "loadeddata", "canplay", "seeked"]) {
         video.addEventListener(eventName, onFirstFrame);
     }
+    video.addEventListener("playing", onPlaying);
     if (typeof video.requestVideoFrameCallback === "function") {
         const retryDecodedFrame = () => {
             onDecodedFrame(entry);
@@ -253,9 +325,10 @@ export function unregisterVideo(video) {
     if (!entry) {
         return;
     }
-    for (const eventName of ["loadedmetadata", "loadeddata", "canplay", "seeked", "playing"]) {
+    for (const eventName of ["loadedmetadata", "loadeddata", "canplay", "seeked"]) {
         video.removeEventListener(eventName, onFirstFrame);
     }
+    video.removeEventListener("playing", onPlaying);
     if (entry.videoFrameCallbackId != null
         && typeof video.cancelVideoFrameCallback === "function") {
         video.cancelVideoFrameCallback(entry.videoFrameCallbackId);
