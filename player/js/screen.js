@@ -38,6 +38,7 @@ export class ScreenController {
     this._userPaused = false; // 用户通过播放器控件手动暂停，切回页面时不自动恢复
     this._tearingDown = false;
     this._orientationReported = false; // 每条流只自动判定一次横竖屏，避免覆盖用户手动切换
+    this._orientationUserSet = false; // 用户手动切换过方向后，不再按视频元数据自动调整
     this._uiHideTimer = null; // 鼠标静止后隐藏操作条与已加载 form 的计时器
     this._videoHandlers = null; // 当前 video 实例注册的媒体事件回调，用于销毁前显式解绑
     this._fullscreenRaised = false; // 当前播放区是否已进入全屏提升状态
@@ -66,7 +67,9 @@ export class ScreenController {
 
     this.clearBtn.addEventListener('click', () => this.onRemove(this));
     if (this.orientationBtn) {
-      this.orientationBtn.addEventListener('click', () => this.onToggleOrientation(this));
+      this.orientationBtn.addEventListener('click', () => {
+        if (this.onToggleOrientation(this)) this._orientationUserSet = true;
+      });
     }
   }
 
@@ -105,9 +108,9 @@ export class ScreenController {
     this.wrapper.dataset.form = this.loaded ? 'hide' : 'show';
   }
 
-  // 依据视频真实宽高判定横竖屏；每条流只上报一次，避免覆盖用户手动切换。
+  // 依据视频真实宽高判定横竖屏；每条流只上报一次，且不覆盖用户手动切换。
   _reportOrientation(width, height) {
-    if (this._orientationReported || !width || !height) return;
+    if (this._orientationReported || this._orientationUserSet || !width || !height) return;
     this._orientationReported = true;
     this.onOrientationDetected(this, width >= height ? 'landscape' : 'portrait');
   }

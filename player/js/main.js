@@ -43,9 +43,18 @@ function createScreen(orientation) {
   const screen = new ScreenController(area.wrapper, {
     onActivity: (item) => manager.touch(item),
     onStateChange: () => manager.enforce(),
+    // 元数据（清单 RESOLUTION 或视频宽高）判定的方向与当前区块不同时自动旋转；
+    // 剩余空间不足则保持原方向，用户仍可手动切换。
+    onOrientationDetected: (item, orientation) => {
+      const target = findAreaByWrapper(item.wrapper);
+      if (target && target.orientation !== orientation) layout.toggleOrientation(target.itemEl);
+    },
     onToggleOrientation: (item) => {
       const target = findAreaByWrapper(item.wrapper);
-      if (target && !layout.toggleOrientation(target.itemEl)) showToast('空间不足，无法切换方向');
+      if (!target) return false;
+      if (layout.toggleOrientation(target.itemEl)) return true;
+      showToast('空间不足，无法切换方向');
+      return false;
     },
     onRemove: (item) => removeScreen(item)
   });
