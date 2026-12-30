@@ -318,14 +318,37 @@ export class LayoutManager {
     this.onLayoutChange(this.getLayoutInfo());
   }
 
-  // 手动切换横竖方向：同倍数换形状，放不下就降档，绝不推挤其他区块。
+  // 像素宽高互换后的目标合法形状：横屏 n×n 旋成竖屏 m×2m（m≈n/√2），
+  // 竖屏 n×2n 旋成横屏 m×m（m≈n√2），视觉尺寸基本不变。
+  _swappedShape(area, orientation) {
+    const node = area.itemEl.gridstackNode;
+    if (!node) return null;
+    const n = orientation === ORIENTATION.PORTRAIT
+      ? Math.round(node.w / RATIO)
+      : Math.round(node.w * RATIO);
+    if (n < 1) return null;
+    const shape = orientation === ORIENTATION.PORTRAIT
+      ? { orientation, n, w: n, h: 2 * n }
+      : { orientation, n, w: n, h: n };
+    if (!this._meetsMinimumSize(shape)) return null;
+    return shape;
+  }
+
+  // 手动切换横竖方向：空余空间足够时优先互换宽高（旋转区块）；
+  // 否则退回同倍数换形状（只改高度），再放不下就降档，绝不推挤其他区块。
   toggleOrientation(itemEl) {
     const area = this.areas.find((item) => item.itemEl === itemEl);
     if (!area) return false;
+    const node = area.itemEl.gridstackNode;
+    if (!node) return false;
     const next = area.orientation === ORIENTATION.PORTRAIT
       ? ORIENTATION.LANDSCAPE
       : ORIENTATION.PORTRAIT;
-    const shape = this.fitShape(area, next, area.n);
+    const swapped = this._swappedShape(area, next);
+    const shape = (swapped
+      && this.isFree({ x: node.x, y: node.y, w: swapped.w, h: swapped.h }, itemEl)
+      ? swapped
+      : this.fitShape(area, next, area.n));
     if (!shape) return false;
     this.grid.update(itemEl, {
       w: shape.w,
