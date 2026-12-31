@@ -187,6 +187,8 @@ function startClock() {
 
 // 初始化
 document.addEventListener('DOMContentLoaded', function () {
+  const versionEl = document.getElementById('version');
+  if (versionEl) versionEl.textContent = `v${chrome.runtime.getManifest().version}`;
   loadList();
   addEventListener();
   startClock()
