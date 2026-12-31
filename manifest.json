@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "M3U8 抓取助手",
-  "version": "1.0",
+  "version": "2.0",
   "description": "抓取网络请求中的M3U8链接，并通过解析服务播放",
   "permissions": [
     "webRequest",
