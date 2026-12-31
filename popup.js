@@ -29,6 +29,7 @@ function createElement(item, index){
             </div>
           <div class="actions">
             <button class="play-btn" data-url="${url}">▶ 播放</button>
+            <button class="web-btn" data-url="${url}" title="用独立网页版播放器打开">🌐 网页</button>
             <button class="copy-btn" data-url="${url}">📋</button>
             <button class="delete-btn" data-index="${index}">✕</button>
           </div>
@@ -51,10 +52,40 @@ function openPageForUrl(url){
         });
 }
 
+let webPlayerUrl = '';
+let toastTimer = null;
+
+function showToast(message) {
+  const toast = document.getElementById('toast');
+  if (!toast) return;
+  toast.textContent = message;
+  toast.classList.add('show');
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toast.classList.remove('show');
+    toastTimer = null;
+  }, 2000);
+}
+
+function buildWebPlayerUrl(baseUrl, url) {
+  const base = baseUrl.trim();
+  const sep = base.includes('?') ? '&' : '?';
+  return `${base}${sep}url=${encodeURIComponent(url)}`;
+}
+
+function openWebPlayerForUrl(url) {
+  if (!webPlayerUrl) {
+    showToast('请先在选项页配置网页版播放器地址');
+    return;
+  }
+  chrome.tabs.create({ url: buildWebPlayerUrl(webPlayerUrl, url) });
+}
+
 // 加载并显示m3u8列表
 function loadList() {
-  chrome.storage.local.get(['m3u8List'], function(result) {
+  chrome.storage.local.get(['m3u8List', 'webPlayerUrl'], function(result) {
     const list = result.m3u8List || [];
+    webPlayerUrl = result.webPlayerUrl || '';
     const container = document.getElementById('listWrap');
     const count = document.getElementById('countNum');
     const length = list.length;
@@ -75,6 +106,8 @@ function addEventListener(){
     const elem = e.target;
     if(elem.className.includes("play-btn")){
       openPageForUrl(elem.dataset.url)
+    }else if(elem.className.includes("web-btn")){
+      openWebPlayerForUrl(elem.dataset.url)
     }else if(elem.className.includes("copy-btn")){
         copyItem(elem)
     }else if(elem.className.includes("delete-btn")){

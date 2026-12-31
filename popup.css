@@ -249,6 +249,16 @@
             background: #bfdbfe;
         }
 
+        .btn-web,
+        .web-btn {
+            background: #ede9fe;
+            color: #6d28d9;
+        }
+        .btn-web:hover,
+        .web-btn:hover {
+            background: #ddd6fe;
+        }
+
         .btn-copy {
             background: #e9edf2;
             color: #334155;
