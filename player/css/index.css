@@ -66,6 +66,35 @@ body {
   background-color: #333;
 }
 
+.floating-divider {
+  width: 1px;
+  height: 20px;
+  background-color: #3a3a3a;
+  pointer-events: none;
+}
+
+.clear-all-btn {
+  padding: 5px 10px;
+  border: 1px solid #4a2f2f;
+  border-radius: 3px;
+  background-color: #262020;
+  color: #d89090;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, opacity 0.2s ease;
+}
+
+.clear-all-btn:hover:not(:disabled) {
+  border-color: #7a3a3a;
+  background-color: #3a2222;
+  color: #ffb0b0;
+}
+
+.clear-all-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
 /* 宽度由 JS 按 √2 格比例设置，高度由 gridstack 的 minRow/cellHeight 计算 */
 .grid-stack {
   flex: 0 0 auto;
@@ -169,8 +198,8 @@ form {
   transform: translateY(0);
 }
 
-/* 加载成功：与操作条一致，鼠标活动显示，静止数秒后隐藏 */
-.vd-wapper[data-form="hide"][data-ui="show"]>form {
+/* 加载成功：默认隐藏，顶部边缘悬停或输入聚焦时临时显示 */
+.vd-wapper[data-form="hide"][data-form-reveal="show"]>form {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;

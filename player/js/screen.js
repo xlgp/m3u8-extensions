@@ -3,7 +3,12 @@ import { createPlayerAdapter, isPlayerSupported } from './player-adapter.js';
 import { registerVideo, unregisterVideo } from './video-background.js';
 
 const PLAYABLE_STATES = ['loading', 'active', 'paused'];
-const UI_AUTO_HIDE_MS = 3000; // 鼠标静止 3 秒后隐藏操作条与已加载视频的 form
+const UI_AUTO_HIDE_MS = 3000; // 鼠标移出且失焦 3 秒后隐藏操作条与已加载视频的 form
+const HOTZONE_DWELL_MS = 350; // 边缘热区悬停停留时间，避免鼠标路过误触发
+const FORM_HOTZONE_HEIGHT = 28; // 顶部边缘热区高度
+const TOOLBAR_HOTZONE_WIDTH = 28; // 右侧边缘热区宽度
+const TOOLBAR_HOTZONE_TOP_RATIO = 0.15; // 右侧热区避开顶部区域
+const TOOLBAR_HOTZONE_BOTTOM_GAP = 64; // 右侧热区避开底部播放器控制条
 let fullscreenCount = 0; // 同时处于全屏/网页全屏的播放器数量
 
 // 单个播放区：负责区域 UI、状态机与内存调度接入。
@@ -13,6 +18,7 @@ export class ScreenController {
   constructor(wrapper, { onActivity, onStateChange, onOrientationDetected, onToggleOrientation, onRemove } = {}) {
     this.wrapper = wrapper;
     this.mount = wrapper.querySelector('.player-mount');
+    this.toolbar = wrapper.querySelector('.area-toolbar');
     this.form = wrapper.querySelector('form');
     this.input = wrapper.querySelector('input[name="url"]');
     this.clearInputBtn = wrapper.querySelector('.close');
@@ -39,25 +45,50 @@ export class ScreenController {
     this._tearingDown = false;
     this._orientationReported = false; // 每条流只自动判定一次横竖屏，避免覆盖用户手动切换
     this._orientationUserSet = false; // 用户手动切换过方向后，不再按视频元数据自动调整
-    this._uiHideTimer = null; // 鼠标静止后隐藏操作条与已加载 form 的计时器
+    this._uiHideTimer = null; // 操作条自动隐藏计时器
+    this._formHideTimer = null; // 已加载 form 自动隐藏计时器
+    this._formHotzoneTimer = null; // 顶部边缘热区停留计时器
+    this._toolbarHotzoneTimer = null; // 右侧边缘热区停留计时器
+    this._formHotzoneActive = false;
+    this._toolbarHotzoneActive = false;
+    this._pointerInside = false;
+    this._pointerInForm = false;
+    this._pointerInToolbar = false;
     this._videoHandlers = null; // 当前 video 实例注册的媒体事件回调，用于销毁前显式解绑
     this._fullscreenRaised = false; // 当前播放区是否已进入全屏提升状态
 
     this.wrapper.dataset.ui = 'hide';
+    this.wrapper.dataset.formReveal = 'hide';
     this._bindEvents();
     this.setState('idle');
     this._syncForm();
   }
 
   _bindEvents() {
-    // 鼠标在本播放区内移动时显示操作条与已加载视频的 form，静止数秒或移出时立即隐藏。
-    this.wrapper.addEventListener('pointermove', () => this._revealUi());
-    this.wrapper.addEventListener('pointerleave', () => this._hideUi());
+    // 加载视频后不再随普通鼠标移动显示 UI：顶部边缘悬停显示 form，右侧边缘悬停显示操作条；
+    // 鼠标停留在控件上或输入框聚焦时保持显示，移出且失焦后计时隐藏。
+    this.wrapper.addEventListener('pointermove', (event) => this._onPointerMove(event));
+    this.wrapper.addEventListener('pointerleave', () => this._onPointerLeave());
     this.wrapper.addEventListener('pointerdown', () => this.onActivity(this));
+
+    this.form.addEventListener('focusin', () => {
+      this._clearFormHideTimer();
+      this._revealForm();
+    });
+    this.form.addEventListener('focusout', (event) => {
+      if (event.relatedTarget && this.form.contains(event.relatedTarget)) return;
+      if (this._pointerInForm) return;
+      if (!this._pointerInside) {
+        this._clearFormHideTimer();
+        this.wrapper.dataset.formReveal = 'hide';
+        return;
+      }
+      this._scheduleFormHide();
+    });
 
     this.form.addEventListener('submit', (event) => {
       event.preventDefault();
-      this.load(this.input.value);
+      if (this.load(this.input.value)) this.input.blur();
     });
 
     this.clearInputBtn.addEventListener('click', () => {
@@ -67,10 +98,22 @@ export class ScreenController {
 
     this.clearBtn.addEventListener('click', () => this.onRemove(this));
     if (this.orientationBtn) {
-      this.orientationBtn.addEventListener('click', () => {
-        if (this.onToggleOrientation(this)) this._orientationUserSet = true;
-      });
+      this.orientationBtn.addEventListener('click', () => this._toggleOrientation());
     }
+  }
+
+  // 手动切换横竖方向；成功后记录用户偏好，后续不再被元数据自动覆盖。
+  _toggleOrientation() {
+    if (!this.onToggleOrientation(this)) return false;
+    this._orientationUserSet = true;
+    return true;
+  }
+
+  // 右键菜单「更换链接」：展开表单并选中当前地址，便于直接输入新链接。
+  _editUrl() {
+    this._revealForm();
+    this.input.focus();
+    this.input.select();
   }
 
   setState(state, message = '') {
@@ -83,29 +126,177 @@ export class ScreenController {
     return this.url !== '' && PLAYABLE_STATES.includes(this.state);
   }
 
-  // 鼠标活动显示操作条（以及加载成功时的 form）；持续静止则计时隐藏。
-  _revealUi() {
-    this.wrapper.dataset.ui = 'show';
-    if (this._uiHideTimer) clearTimeout(this._uiHideTimer);
-    this._uiHideTimer = setTimeout(() => {
-      this.wrapper.dataset.ui = 'hide';
-      this._uiHideTimer = null;
+  // 指针在播放区内移动：维护 form/操作条的悬停停留、边缘热区与离开计时。
+  _onPointerMove(event) {
+    if (this._fullscreenRaised) return;
+    this._pointerInside = true;
+    const inForm = this.form.contains(event.target);
+    const inToolbar = this.toolbar.contains(event.target);
+
+    if (inForm !== this._pointerInForm) {
+      this._pointerInForm = inForm;
+      if (inForm) {
+        this._clearFormHideTimer();
+        this._revealForm();
+      } else if (this.wrapper.dataset.formReveal === 'show') {
+        this._scheduleFormHide();
+      }
+    }
+    if (inToolbar !== this._pointerInToolbar) {
+      this._pointerInToolbar = inToolbar;
+      if (inToolbar) {
+        this._clearToolbarHideTimer();
+        this._revealToolbar();
+      } else if (this.wrapper.dataset.ui === 'show') {
+        this._scheduleToolbarHide();
+      }
+    }
+
+    const rect = this.wrapper.getBoundingClientRect();
+    const nearTop = this.loaded && !inForm
+      && event.clientY - rect.top <= FORM_HOTZONE_HEIGHT;
+    const nearRight = !inToolbar
+      && rect.right - event.clientX <= TOOLBAR_HOTZONE_WIDTH
+      && event.clientY - rect.top >= rect.height * TOOLBAR_HOTZONE_TOP_RATIO
+      && rect.bottom - event.clientY > TOOLBAR_HOTZONE_BOTTOM_GAP;
+    this._updateHotzone('form', nearTop);
+    this._updateHotzone('toolbar', nearRight);
+  }
+
+  // 指针离开播放区时立即收起操作条；form 若处于输入聚焦状态则保留，失焦后再隐藏。
+  _onPointerLeave() {
+    this._pointerInside = false;
+    this._pointerInForm = false;
+    this._pointerInToolbar = false;
+    this._formHotzoneActive = false;
+    this._toolbarHotzoneActive = false;
+    this._clearHotzoneTimer('form');
+    this._clearHotzoneTimer('toolbar');
+    this._clearToolbarHideTimer();
+    this.wrapper.dataset.ui = 'hide';
+    this._hideForm();
+  }
+
+  // 边缘热区需要在同一位置停留片刻才显示，避免鼠标路过误触发。
+  _updateHotzone(kind, active) {
+    const isForm = kind === 'form';
+    const activeKey = isForm ? '_formHotzoneActive' : '_toolbarHotzoneActive';
+    if (this[activeKey] === active) return;
+    this[activeKey] = active;
+
+    if (!active) {
+      this._clearHotzoneTimer(kind);
+      if (isForm) {
+        if (this.wrapper.dataset.formReveal === 'show') this._scheduleFormHide();
+      } else if (this.wrapper.dataset.ui === 'show') {
+        this._scheduleToolbarHide();
+      }
+      return;
+    }
+
+    const shown = isForm
+      ? this.wrapper.dataset.formReveal === 'show'
+      : this.wrapper.dataset.ui === 'show';
+    if (shown) return;
+
+    const timer = setTimeout(() => {
+      if (isForm) {
+        this._formHotzoneTimer = null;
+        if (this._formHotzoneActive) this._revealForm();
+      } else {
+        this._toolbarHotzoneTimer = null;
+        if (this._toolbarHotzoneActive) this._revealToolbar();
+      }
+    }, HOTZONE_DWELL_MS);
+    if (isForm) this._formHotzoneTimer = timer;
+    else this._toolbarHotzoneTimer = timer;
+  }
+
+  _clearHotzoneTimer(kind) {
+    const key = kind === 'form' ? '_formHotzoneTimer' : '_toolbarHotzoneTimer';
+    if (this[key]) {
+      clearTimeout(this[key]);
+      this[key] = null;
+    }
+  }
+
+  _revealForm() {
+    this._clearFormHideTimer();
+    this.wrapper.dataset.formReveal = 'show';
+  }
+
+  _hideForm() {
+    this._clearFormHideTimer();
+    if (this._pointerInForm || this.form.contains(document.activeElement)) return;
+    this.wrapper.dataset.formReveal = 'hide';
+  }
+
+  _clearFormHideTimer() {
+    if (this._formHideTimer) {
+      clearTimeout(this._formHideTimer);
+      this._formHideTimer = null;
+    }
+  }
+
+  _scheduleFormHide() {
+    this._clearFormHideTimer();
+    if (!this.loaded || this._pointerInForm || this.form.contains(document.activeElement)) return;
+    this._formHideTimer = setTimeout(() => {
+      this._formHideTimer = null;
+      if (!this.loaded || this._pointerInForm || this.form.contains(document.activeElement)) return;
+      this.wrapper.dataset.formReveal = 'hide';
     }, UI_AUTO_HIDE_MS);
   }
 
-  // 鼠标移出播放区时立即隐藏，过渡动画时长与显示时一致（均为 0.3s）。
-  _hideUi() {
+  _revealToolbar() {
+    this._clearToolbarHideTimer();
+    this.wrapper.dataset.ui = 'show';
+  }
+
+  _clearToolbarHideTimer() {
     if (this._uiHideTimer) {
       clearTimeout(this._uiHideTimer);
       this._uiHideTimer = null;
     }
-    this.wrapper.dataset.ui = 'hide';
   }
 
-  // form 只在「没有加载视频」或「加载失败」时始终显示；
-  // 加载成功后由 data-ui 控制，与操作条显示/隐藏逻辑一致。
+  _scheduleToolbarHide() {
+    this._clearToolbarHideTimer();
+    if (this._pointerInToolbar) return;
+    this._uiHideTimer = setTimeout(() => {
+      this._uiHideTimer = null;
+      if (this._pointerInToolbar) return;
+      this.wrapper.dataset.ui = 'hide';
+    }, UI_AUTO_HIDE_MS);
+  }
+
+  // 销毁播放区前收起全部临时 UI 并清理计时器。
+  _hideUi() {
+    this._clearToolbarHideTimer();
+    this._clearFormHideTimer();
+    this._clearHotzoneTimer('form');
+    this._clearHotzoneTimer('toolbar');
+    this._formHotzoneActive = false;
+    this._toolbarHotzoneActive = false;
+    this._pointerInside = false;
+    this._pointerInForm = false;
+    this._pointerInToolbar = false;
+    this.wrapper.dataset.ui = 'hide';
+    this.wrapper.dataset.formReveal = 'hide';
+  }
+
+  // form 在「没有加载视频」或「加载失败」时始终显示；
+  // 加载成功后默认隐藏，仅在顶部边缘悬停或输入聚焦时临时显示。
   _syncForm() {
     this.wrapper.dataset.form = this.loaded ? 'hide' : 'show';
+    if (!this.loaded) {
+      this.wrapper.dataset.formReveal = 'hide';
+      this._clearFormHideTimer();
+      return;
+    }
+    if (!this._pointerInForm && !this.form.contains(document.activeElement)) {
+      this.wrapper.dataset.formReveal = 'hide';
+    }
   }
 
   // 依据视频真实宽高判定横竖屏；每条流只上报一次，且不覆盖用户手动切换。
@@ -140,6 +331,7 @@ export class ScreenController {
   _raiseFullscreen() {
     if (this._fullscreenRaised) return;
     this._fullscreenRaised = true;
+    this._hideUi();
     this.mount.style.zIndex = '100';
     fullscreenCount++;
     document.body.classList.add('player-fullscreen');
@@ -183,6 +375,8 @@ export class ScreenController {
       volume: INITIAL_VOLUME,
       onReload: () => this.load(url),
       onRemove: () => this.onRemove(this),
+      onToggleOrientation: () => this._toggleOrientation(),
+      onEditUrl: () => this._editUrl(),
       onEvent: (event, payload) => this._handlePlayerEvent(event, payload)
     });
     this.video = this.adapter.video;

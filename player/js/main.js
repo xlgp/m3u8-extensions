@@ -19,6 +19,11 @@ const manager = new MemoryManager({
 
 // wrapper -> ScreenController 的映射，便于按 DOM 反查控制器
 const screens = new Map();
+const clearAllBtn = document.getElementById('clearAllBtn');
+
+function updateClearAllButton() {
+  clearAllBtn.disabled = screens.size === 0;
+}
 
 let layout = null;
 
@@ -60,6 +65,7 @@ function createScreen(orientation) {
   });
   manager.register(screen);
   screens.set(area.wrapper, screen);
+  updateClearAllButton();
   return screen;
 }
 
@@ -71,6 +77,15 @@ function removeScreen(screen) {
   screens.delete(screen.wrapper);
   layout.removeArea(area.itemEl);
   syncLayoutBudget();
+  updateClearAllButton();
+}
+
+// 删除全部播放区，保留右下角入口以便重新添加。
+function clearAllScreens() {
+  if (!screens.size) return;
+  if (!window.confirm('确定删除所有播放区吗？')) return;
+  for (const screen of [...screens.values()]) removeScreen(screen);
+  showToast('已删除所有播放区');
 }
 
 // 右下角浮动按钮：指定方向新增播放区
@@ -85,6 +100,8 @@ document.querySelectorAll('.add-btn').forEach((btn) => {
     screen.input.focus();
   });
 });
+
+clearAllBtn.addEventListener('click', clearAllScreens);
 
 // 新链接优先使用空闲播放区；没有空闲时在最大空余区域新增一个区块。
 // 视频元数据不再驱动布局，区块方向只由用户手动调整。

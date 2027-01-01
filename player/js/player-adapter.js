@@ -58,7 +58,9 @@ export class DPlayerAdapter {
     volume = 1,
     onEvent = () => {},
     onReload = () => {},
-    onRemove = () => {}
+    onRemove = () => {},
+    onToggleOrientation = () => {},
+    onEditUrl = () => {}
   }) {
     this.mount = mount;
     this.onEvent = onEvent;
@@ -77,6 +79,8 @@ export class DPlayerAdapter {
       container: mount,
       contextmenu: [
         { text: '复制链接', click: () => navigator.clipboard && navigator.clipboard.writeText(url) },
+        { text: '更换链接', click: () => onEditUrl() },
+        { text: '切换横竖屏', click: () => onToggleOrientation() },
         { text: '重新加载', click: () => onReload() },
         { text: '删除播放区', click: () => onRemove() }
       ],
