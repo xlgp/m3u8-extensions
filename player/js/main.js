@@ -111,12 +111,30 @@ function assignUrl(url) {
     target = createScreen();
     if (!target) {
       showToast('剩余空间不足，无法创建最小尺寸的播放区');
-      return;
+      return false;
     }
   }
   manager.touch(target);
-  target.load(url);
+  return target.load(url);
 }
+
+// 供扩展注入脚本调用：先判断是否有空闲区/可新增空间，再直接分配播放区。
+// 这样扩展可在多个已打开的在线播放页之间优先复用有容量的页面，全部已满时再新建标签页。
+function canAcceptUrl() {
+  return [...screens.values()].some((screen) => screen.state === 'idle')
+    || layout.findPlacement() !== null;
+}
+
+window.__m3u8Player = {
+  canAccept: canAcceptUrl,
+  play: (url) => {
+    if (!canAcceptUrl()) {
+      showToast('剩余空间不足，无法创建最小尺寸的播放区');
+      return false;
+    }
+    return assignUrl(url);
+  }
+};
 
 // 自动播放被浏览器策略拒绝的播放区，在用户首次交互后重试播放。
 function resumeAfterGesture() {
@@ -136,3 +154,10 @@ if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage)
     if (message && message.type === 'PLAY_M3U8' && message.url) assignUrl(message.url);
   });
 }
+
+// 在线网页版播放器：扩展通过注入脚本转发链接，不刷新页面直接复用/新增播放区。
+window.addEventListener('message', (event) => {
+  if (event.source !== window) return;
+  const message = event.data;
+  if (message && message.type === 'PLAY_M3U8' && message.url) assignUrl(message.url);
+});

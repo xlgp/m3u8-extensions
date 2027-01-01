@@ -78,12 +78,86 @@ function buildWebPlayerUrl(baseUrl, url) {
   return `${base}${sep}url=${encodeURIComponent(url)}`;
 }
 
+function normalizeWebPlayerPath(pathname) {
+  let path = pathname;
+  if (path.endsWith('/index.html')) path = path.slice(0, -'/index.html'.length);
+  if (!path.endsWith('/')) path += '/';
+  return path;
+}
+
+function isSameWebPlayer(tabUrl, baseUrl) {
+  if (!tabUrl) return false;
+  try {
+    const current = new URL(tabUrl);
+    const base = new URL(baseUrl);
+    return current.origin === base.origin
+      && normalizeWebPlayerPath(current.pathname) === normalizeWebPlayerPath(base.pathname);
+  } catch (_) {
+    return false;
+  }
+}
+
+function activateTab(tab) {
+  chrome.tabs.update(tab.id, { active: true }, function () {
+    if (tab.windowId != null) chrome.windows.update(tab.windowId, { focused: true });
+  });
+}
+
+function tryWebPlayerTabs(tabs, index, url, targetUrl) {
+  if (index >= tabs.length) {
+    // 所有已打开的在线播放页都放不下（或页面版本不支持注入），新建标签页播放
+    chrome.tabs.create({ url: targetUrl });
+    return;
+  }
+  const tab = tabs[index];
+  chrome.scripting.executeScript({
+    target: { tabId: tab.id },
+    world: 'MAIN',
+    func: (url) => {
+      const api = window.__m3u8Player;
+      if (api && typeof api.canAccept === 'function' && typeof api.play === 'function') {
+        if (!api.canAccept()) return 'full';
+        return api.play(url) ? 'accepted' : 'failed';
+      }
+      // 兼容尚未暴露 __m3u8Player 的在线页面：通过 window 消息通道投递
+      window.postMessage({ type: 'PLAY_M3U8', url }, window.location.origin);
+      return 'fallback';
+    },
+    args: [url]
+  }, function (results) {
+    const status = !chrome.runtime.lastError
+      && results && results[0] && results[0].result;
+    if (status === 'accepted' || status === 'fallback') {
+      activateTab(tab);
+      return;
+    }
+    tryWebPlayerTabs(tabs, index + 1, url, targetUrl);
+  });
+}
+
 function openWebPlayerForUrl(url) {
-  if (!webPlayerUrl) {
+  const base = webPlayerUrl.trim();
+  if (!base) {
     showToast('请先在选项页配置网页版播放器地址');
     return;
   }
-  chrome.tabs.create({ url: buildWebPlayerUrl(webPlayerUrl, url) });
+  const targetUrl = buildWebPlayerUrl(base, url);
+  chrome.tabs.query({}, function (tabs) {
+    // 多个在线播放页同时打开时：优先当前激活的标签，其次最近访问，最后最近创建
+    const matching = tabs
+      .filter(tab => isSameWebPlayer(tab.url || tab.pendingUrl, base))
+      .sort((a, b) => {
+        if (Boolean(a.active) !== Boolean(b.active)) return a.active ? -1 : 1;
+        const accessDiff = (b.lastAccessed || 0) - (a.lastAccessed || 0);
+        if (accessDiff) return accessDiff;
+        return (b.id || 0) - (a.id || 0);
+      });
+    if (!matching.length) {
+      chrome.tabs.create({ url: targetUrl });
+      return;
+    }
+    tryWebPlayerTabs(matching, 0, url, targetUrl);
+  });
 }
 
 // 加载并显示m3u8列表
