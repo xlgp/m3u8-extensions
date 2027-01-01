@@ -9,7 +9,27 @@
   <link rel="stylesheet" href="css/index.css">
 </head>
 
-<body>
+<body class="has-screens">
+  <div class="page-backdrop" aria-hidden="true">
+    <div class="backdrop-guide">
+      <div class="backdrop-mark"></div>
+      <div class="backdrop-title">M3U8 多屏播放器</div>
+      <p class="backdrop-subtitle">粘贴 m3u8 链接 · 多路视频同屏播放</p>
+      <ul class="backdrop-tips">
+        <li>顶部悬停输入链接，回车开始播放</li>
+        <li>右键播放区可切换横竖屏、更换链接或重新加载</li>
+        <li>拖动播放区移动位置，右下角拖拽缩放大小</li>
+        <li>右下角可继续添加横屏 / 竖屏播放区</li>
+      </ul>
+      <p class="backdrop-note">纯前端本地解析 · 链接不经过本项目服务器</p>
+      <p class="backdrop-meta">v<span class="player-version">2.0</span> · by xlgp</p>
+    </div>
+    <div class="backdrop-watermark">
+      <span>M3U8 多屏播放器</span>
+      <span class="backdrop-watermark-meta">v<span class="player-version">2.0</span> · xlgp</span>
+    </div>
+  </div>
+
   <div class="grid-stack" id="grid"></div>
 
   <div class="floating-actions">

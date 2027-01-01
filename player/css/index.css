@@ -12,6 +12,170 @@ body {
   justify-content: center;
 }
 
+/* ── 页面背景层：仅作氛围与引导，不拦截交互 ── */
+.page-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  background: radial-gradient(circle at 50% 42%, #242424 0%, #1d1d1d 42%, #171717 100%);
+  transition: opacity 0.3s ease;
+}
+
+.page-backdrop::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(#2c2c2c 1px, transparent 1.2px);
+  background-size: 28px 28px;
+  opacity: 0.55;
+  -webkit-mask-image: radial-gradient(circle at 50% 45%, #000 0%, rgba(0, 0, 0, 0.75) 45%, transparent 82%);
+  mask-image: radial-gradient(circle at 50% 45%, #000 0%, rgba(0, 0, 0, 0.75) 45%, transparent 82%);
+}
+
+.page-backdrop::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 50% 45%, transparent 0%, transparent 48%, #13131366 100%);
+}
+
+.backdrop-guide {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 24px 84px;
+  text-align: center;
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.35s ease, visibility 0.35s;
+}
+
+body.has-screens .backdrop-guide {
+  opacity: 0;
+  visibility: hidden;
+}
+
+.backdrop-mark {
+  width: 58px;
+  height: 58px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #303030;
+  border-radius: 50%;
+}
+
+.backdrop-mark::before {
+  content: '';
+  width: 0;
+  height: 0;
+  margin-left: 4px;
+  border-top: 8px solid transparent;
+  border-bottom: 8px solid transparent;
+  border-left: 13px solid #3d3d3d;
+}
+
+.backdrop-title {
+  margin-top: 14px;
+  font-size: 22px;
+  font-weight: 500;
+  letter-spacing: 0.18em;
+  color: #4b4b4b;
+}
+
+.backdrop-subtitle {
+  margin-top: 8px;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  color: #3f3f3f;
+}
+
+.backdrop-tips {
+  margin: 22px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #414141;
+  text-align: left;
+}
+
+.backdrop-tips li {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+}
+
+.backdrop-tips li::before {
+  content: '';
+  flex: 0 0 auto;
+  width: 10px;
+  height: 1px;
+  margin-top: 9px;
+  background-color: #343434;
+}
+
+.backdrop-note {
+  margin-top: 20px;
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  color: #343434;
+}
+
+.backdrop-meta {
+  margin-top: 8px;
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  color: #303030;
+}
+
+.backdrop-watermark {
+  position: absolute;
+  left: 18px;
+  bottom: 16px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  color: #3a3a3a;
+  white-space: nowrap;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.35s ease, visibility 0.35s;
+}
+
+.backdrop-watermark::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border: 1px solid #383838;
+  border-radius: 50%;
+}
+
+.backdrop-watermark-meta {
+  color: #303030;
+  letter-spacing: 0.06em;
+}
+
+body.has-screens .backdrop-watermark {
+  opacity: 0.9;
+  visibility: visible;
+}
+
+body.player-fullscreen .page-backdrop {
+  opacity: 0;
+}
+
 /* 右下角浮动新增按钮 + 提示 */
 .floating-actions {
   position: fixed;
@@ -98,7 +262,9 @@ body {
 /* 宽度由 JS 按 √2 格比例设置，高度由 gridstack 的 minRow/cellHeight 计算 */
 .grid-stack {
   flex: 0 0 auto;
-  background-color: #1a1a1a;
+  position: relative;
+  z-index: 1;
+  background-color: transparent;
 }
 
 /* gridstack 的 animate 会给容器本身加 width/height 过渡；

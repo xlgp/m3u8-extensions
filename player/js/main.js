@@ -22,7 +22,9 @@ const screens = new Map();
 const clearAllBtn = document.getElementById('clearAllBtn');
 
 function updateClearAllButton() {
-  clearAllBtn.disabled = screens.size === 0;
+  const hasScreens = screens.size > 0;
+  clearAllBtn.disabled = !hasScreens;
+  document.body.classList.toggle('has-screens', hasScreens);
 }
 
 let layout = null;
@@ -142,6 +144,14 @@ function resumeAfterGesture() {
 }
 document.addEventListener('pointerdown', resumeAfterGesture, true);
 document.addEventListener('keydown', resumeAfterGesture, true);
+
+// 背景版本号：扩展内置页读取 manifest，独立网页版使用与 manifest 同步的默认版本。
+const pageVersion = (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.getManifest)
+  ? chrome.runtime.getManifest().version
+  : '2.0';
+document.querySelectorAll('.player-version').forEach((el) => {
+  el.textContent = pageVersion;
+});
 
 // 页面默认一个播放区（取当前最大的合法形状）
 createScreen();

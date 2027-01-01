@@ -8,7 +8,7 @@ function getTimeDisplay(timestamp) {
   }
   const minutes = Math.floor(diff / (60 * 1000));
   if (minutes <= 10) {
-    return { text: `${minutes}分钟前`, tier: 'recent', full };
+    return { text: `${minutes} 分钟前`, tier: 'recent', full };
   }
   const now = new Date();
   const datePart = target.getFullYear() === now.getFullYear()
