@@ -406,12 +406,6 @@ export class ScreenController {
   _bindVideoEvents() {
     const video = this.video;
 
-    const volumeChangeHandler = () => {
-      if (this.video !== video) return;
-      if (video.volume === 0 && !video.muted) video.muted = true;
-      else if (video.volume > 0 && video.muted) video.muted = false;
-    };
-
     const playHandler = () => {
       if (this.video !== video) return;
       this._awaitingGesture = false;
@@ -425,12 +419,10 @@ export class ScreenController {
 
     this._videoHandlers = {
       video,
-      volumechange: volumeChangeHandler,
       play: playHandler,
       pause: pauseHandler
     };
 
-    video.addEventListener('volumechange', volumeChangeHandler);
     video.addEventListener('play', playHandler);
     video.addEventListener('pause', pauseHandler);
   }
@@ -441,7 +433,6 @@ export class ScreenController {
     const handlers = this._videoHandlers;
     const target = handlers.video || video;
     if (target) {
-      target.removeEventListener('volumechange', handlers.volumechange);
       target.removeEventListener('play', handlers.play);
       target.removeEventListener('pause', handlers.pause);
     }
