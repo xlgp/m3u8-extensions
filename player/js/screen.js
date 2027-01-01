@@ -152,8 +152,19 @@ export class ScreenController {
       }
     }
 
+    // 未加载视频或加载失败时用户更可能需要切换方向/删除播放区，
+    // 鼠标进入播放区立即显示操作条，不启用观看状态下的边缘热区与停留等待。
+    if (!this.loaded) {
+      this._formHotzoneActive = false;
+      this._toolbarHotzoneActive = false;
+      this._clearHotzoneTimer('form');
+      this._clearHotzoneTimer('toolbar');
+      this._revealToolbar();
+      return;
+    }
+
     const rect = this.wrapper.getBoundingClientRect();
-    const nearTop = this.loaded && !inForm
+    const nearTop = !inForm
       && event.clientY - rect.top <= FORM_HOTZONE_HEIGHT;
     const nearRight = !inToolbar
       && rect.right - event.clientX <= TOOLBAR_HOTZONE_WIDTH
@@ -296,6 +307,10 @@ export class ScreenController {
     }
     if (!this._pointerInForm && !this.form.contains(document.activeElement)) {
       this.wrapper.dataset.formReveal = 'hide';
+    }
+    // 从「未加载」进入加载成功状态后，操作条不再常显，交还给边缘热区逻辑。
+    if (this.wrapper.dataset.ui === 'show' && !this._pointerInToolbar) {
+      this._scheduleToolbarHide();
     }
   }
 
