@@ -1,11 +1,33 @@
 
-function getDisplayTime(timestamp) {
-  const targetTime = new Date(timestamp);
-  const currentTime = new Date();
-  if (currentTime.getTime() - targetTime.getTime() < 60 * 1000) {
-    return "刚刚"
+function getTimeDisplay(timestamp) {
+  const target = new Date(timestamp);
+  const full = target.toLocaleString();
+  const diff = Date.now() - target.getTime();
+  if (!Number.isFinite(diff) || diff < 60 * 1000) {
+    return { text: '刚刚', tier: 'fresh', full };
   }
-  return targetTime.toLocaleString()
+  const minutes = Math.floor(diff / (60 * 1000));
+  if (minutes <= 10) {
+    return { text: `${minutes}分钟前`, tier: 'recent', full };
+  }
+  const now = new Date();
+  const datePart = target.getFullYear() === now.getFullYear()
+    ? `${target.getMonth() + 1}月${target.getDate()}日`
+    : `${target.getFullYear()}年${target.getMonth() + 1}月${target.getDate()}日`;
+  const hh = String(target.getHours()).padStart(2, '0');
+  const mm = String(target.getMinutes()).padStart(2, '0');
+  return { text: `${datePart} ${hh}:${mm}`, tier: 'old', full };
+}
+
+function refreshTimeBadges() {
+  document.querySelectorAll('.item-time[data-timestamp]').forEach((el) => {
+    const info = getTimeDisplay(Number(el.dataset.timestamp));
+    el.textContent = info.text;
+    el.title = info.full;
+    el.className = `item-time tier-${info.tier}`;
+    const item = el.closest('.item');
+    if (item) item.classList.toggle('is-fresh', info.tier === 'fresh');
+  });
 }
 
 function getUrlInfo(url) {
@@ -23,20 +45,20 @@ function createElement(item, index) {
 
   const { domain, displayPathname, url } = getUrlInfo(item.url);
 
-  const displayTime = getDisplayTime(item.timestamp);
+  const timeInfo = getTimeDisplay(item.timestamp);
 
   return `
-        <div class="item">
-          <span class="url-text" title="${url}">${displayPathname}</span>    
-            <div class="action-box">
-            <span class="time">${displayTime}</span>
-              <span class="url-extra">${domain}</span>
-              <div class="actions">
-                <button class="play-btn" data-url="${url}">▶ 播放</button>
-                <button class="web-btn" data-url="${url}" title="用独立网页版播放器打开">🌐 网页</button>
-                <button class="copy-btn" data-url="${url}">📋</button>
-                <button class="delete-btn" data-index="${index}">✕</button>
-              </div>
+        <div class="item${timeInfo.tier === 'fresh' ? ' is-fresh' : ''}">
+          <span class="url-text" title="${url}">${displayPathname}</span>
+          <div class="item-meta">
+            <span class="item-time tier-${timeInfo.tier}" data-timestamp="${item.timestamp}" title="${timeInfo.full}">${timeInfo.text}</span>
+            <span class="url-extra" title="${domain}">${domain}</span>
+          </div>
+          <div class="actions">
+            <button class="play-btn" data-url="${url}" title="在扩展内置播放器中播放">▶ 播放</button>
+            <button class="web-btn" data-url="${url}" title="用独立网页版播放器打开">🌐 网页</button>
+            <button class="copy-btn" data-url="${url}" title="复制链接">📋 复制</button>
+            <button class="delete-btn" data-index="${index}" title="删除">✕</button>
           </div>
         </div>
       `;
@@ -199,8 +221,8 @@ function copyItem(elem) {
   const url = elem.dataset.url;
   navigator.clipboard.writeText(url).then(() => {
     // 简单反馈
-    elem.textContent = '✓';
-    setTimeout(() => { elem.textContent = '📋'; }, 1500);
+    elem.textContent = '✓ 已复制';
+    setTimeout(() => { elem.textContent = '📋 复制'; }, 1500);
   });
 }
 
@@ -265,6 +287,7 @@ document.addEventListener('DOMContentLoaded', function () {
   if (versionEl) versionEl.textContent = `v${chrome.runtime.getManifest().version}`;
   loadList();
   addEventListener();
-  startClock()
+  startClock();
+  setInterval(refreshTimeBadges, 30 * 1000);
   chrome.storage.onChanged.addListener(loadList);
 });
