@@ -55,10 +55,10 @@ function createElement(item, index) {
             <span class="url-extra" title="${domain}">${domain}</span>
           </div>
           <div class="actions">
-            <button class="play-btn" data-url="${url}" title="在扩展内置播放器中播放">▶ 播放</button>
+            <button class="delete-btn" data-index="${index}" title="删除">✕</button>
             <button class="web-btn" data-url="${url}" title="用独立网页版播放器打开">🌐 网页</button>
             <button class="copy-btn" data-url="${url}" title="复制链接">📋 复制</button>
-            <button class="delete-btn" data-index="${index}" title="删除">✕</button>
+            <button class="play-btn" data-url="${url}" title="在扩展内置播放器中播放">▶ 播放</button>  
           </div>
         </div>
       `;
