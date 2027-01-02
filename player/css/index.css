@@ -93,7 +93,7 @@ body.has-screens .backdrop-guide {
   margin-top: 8px;
   font-size: 12px;
   letter-spacing: 0.08em;
-  color: #3f3f3f;
+  color: #5b5b5b;
 }
 
 .backdrop-tips {
@@ -105,7 +105,7 @@ body.has-screens .backdrop-guide {
   gap: 8px;
   font-size: 12px;
   line-height: 1.6;
-  color: #414141;
+  color: #4d4d4d;
   text-align: left;
 }
 
@@ -128,42 +128,43 @@ body.has-screens .backdrop-guide {
   margin-top: 20px;
   font-size: 11px;
   letter-spacing: 0.05em;
-  color: #343434;
+  color: #454545;
 }
 
 .backdrop-meta {
   margin-top: 8px;
   font-size: 10.5px;
   letter-spacing: 0.08em;
-  color: #303030;
+  color: #434343;
 }
 
 .backdrop-watermark {
   position: absolute;
-  left: 18px;
-  bottom: 16px;
+  width: 100%;
+  bottom: 8px;
   display: flex;
   align-items: center;
   gap: 7px;
   font-size: 11px;
   letter-spacing: 0.12em;
-  color: #3a3a3a;
+  color: #686868;
   white-space: nowrap;
   opacity: 0;
   visibility: hidden;
   transition: opacity 0.35s ease, visibility 0.35s;
+  justify-content: center;
 }
 
 .backdrop-watermark::before {
   content: '';
   width: 6px;
   height: 6px;
-  border: 1px solid #383838;
+  border: 1px solid #686868;
   border-radius: 50%;
 }
 
 .backdrop-watermark-meta {
-  color: #303030;
+  color: #616161;
   letter-spacing: 0.06em;
 }
 
